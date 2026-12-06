@@ -286,19 +286,25 @@ const prior=draw;draw=function(){if(mode==='town'){g.drawImage(bg,0,0)}else prio
   }
   function login() {
     page('auth')
-    const email=input('이메일','email'),password=input('비밀번호','password')
+    const username=input('아이디 (영문·숫자 3~20자)'),password=input('비밀번호','password')
+    username.autocomplete='username'; username.autocapitalize='none'; username.spellcheck=false
     const invite=input('초대코드 (가입할 때만 입력)')
     invite.autocomplete='off'
     password.autocomplete='current-password'
     for(const [label,method] of [['로그인','signInWithPassword'],['회원가입','signUp']])
       button(label,async()=>{
         if(!db)await init()
-        const credentials={email:email.value.trim(),password:password.value}
+        const id=username.value.trim().toLowerCase()
+        const legacyLogin=method==='signInWithPassword' && id.includes('@')
+        if(!legacyLogin && !/^[a-z0-9]{3,20}$/.test(id))throw Error('아이디는 영문 또는 숫자로 3~20자를 입력하세요.')
+        const email=legacyLogin?id:id+'@accounts.vesper-lyart-sigma.vercel.app'
+        const credentials={email,password:password.value}
         if(method==='signUp'){
           if(!invite.value.trim())throw Error('배포받은 초대코드를 입력하세요.')
           credentials.options={data:{invite_code:invite.value.trim()}}
         }
         const {data,error}=await db.auth[method](credentials)
+        if(error?.code==='user_already_exists' || error?.code==='email_exists')throw Error('이미 사용 중인 아이디입니다.')
         if(method==='signUp' && error?.code==='unexpected_failure')throw Error('가입에 실패했습니다. 초대코드를 확인하세요.')
         if(error)throw error
         if(!data.session){notice.textContent='가입 세션을 열 수 없습니다. 운영자에게 인증 설정을 확인해 주세요.';return}
