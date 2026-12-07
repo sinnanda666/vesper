@@ -139,7 +139,7 @@ let travel=null, travelOffset=0, travelBusy=false, travelError='', special='', e
 const city=()=>travel?.city||'아우렐리아';
 const links=()=>special==='ride'?[]:special==='station'?(city()==='아우렐리아'?[{k:230,n:'중앙 광장',to:0}]:[]):place===0?[{k:9,n:'길드',to:1},{k:11+20,n:'성문',to:5},{k:5+40,n:'선술집',to:2},{k:14+40,n:'시장',to:3},{k:5+120,n:'여관',to:4},{k:230,n:'마차 정류장',to:'station'}]:[{k:230,n:'중앙 광장',to:0}];
 function enterExit(e){exitIntent=null;if(e.to==='station'){special='station';restore(168,176);refreshWorld();return}special='';window.worldWalking=true;try{act(e.to)}finally{window.worldWalking=false}restore(e.to===0?168:168,176);refreshWorld()}
-function refreshWorld(){renderedPlace=-1;miniPlace=-1;actions();$('location').textContent='WORLD / '+(special==='ride'?'마차 · '+travel?.destination:special==='station'?city()+' 정류장':townPlaces[place][0]);$('hint').textContent='길 클릭 · WASD / 방향키 · 표지판과 오브젝트에 접근';}
+function refreshWorld(){renderedPlace=-1;miniPlace=-1;actions();$('location').textContent='WORLD / '+(special==='ride'?'마차 · '+travel?.destination:special==='station'?city()+' 정류장':townPlaces[place][0]);$('hint').textContent='길 클릭 · WASD / 방향키 · E 또는 표지판 클릭으로 출입';}
 function travelClock(){return Date.now()+travelOffset}
 async function syncTravel(to=null){if(travelBusy||!window.vesperTransitRPC)return;travelBusy=true;try{const v=await window.vesperTransitRPC(to);const previous=travel;travel=v;travelOffset=Date.parse(v.server_now)-Date.now();travelError='';if(v.destination&&travelClock()>=Date.parse(v.departure)){if(special!=='ride'){special='ride';restore(168,160);refreshWorld()}}else if((previous?.destination&&!v.destination)||(!previous&&v.city!=='아우렐리아')||v.destination){if(special!=='station'){special='station';restore(168,176);refreshWorld()}}}catch(e){travelError=e.message}finally{travelBusy=false}}
 function stationMenu(){if(special!=='station'||near(cell(player.x,player.y),object().cell)>1)return;const d=document.createElement('dialog');d.id='stationTicket';d.innerHTML='<h2>'+city()+' · 마차 정류장</h2><p></p><div></div><button>닫기</button>';document.body.append(d);d.querySelector('p').textContent=travelError||(!window.vesperTransitRPC?'로그인 후 승차권을 예약할 수 있습니다.':travel?.destination?'이미 예약된 여정입니다.':'다음 정기 교통편을 선택하세요.');if(travel&&!travel.destination)for(const a of orbisData.routes.slice(0,9).filter(a=>a[0]===city()||a[1]===city())){const to=a[0]===city()?a[1]:a[0],btn=document.createElement('button');btn.textContent=to+' · '+a[2]+'분';btn.onclick=async()=>{await syncTravel(to);d.close();if(travelError)log('SYSTEM',travelError,'NPC')};d.querySelector('div').append(btn)}d.querySelector('button:last-child').onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal()}
@@ -167,7 +167,14 @@ const center=k=>({x:(k%20)*S+8,y:Math.floor(k/20)*S+16});
 const cell=(x,y)=>Math.floor((y-8)/S)*20+Math.floor(x/S);
 function walk(k){return k>=0&&k<240&&tile(k%20,Math.floor(k/20))==='.'}
 function near(a,k){return Math.abs(a%20-k%20)+Math.abs(Math.floor(a/20)-Math.floor(k/20))}
-function restore(x,y){
+let gatherIntent=null;
+const resources={아우렐리아:['태양꽃','샘물'],리네아:['밀','사과'],실바니아:['은잎 약초','숲버섯'],마레아:['바다소금','해초'],페룸:['철광석','석탄'],솔라리스:['성향초','맑은 샘물'],벨로아:['향꽃','꽃꿀'],로젠하임:['장미','로즈힙']};
+const bagKey=()=> 'vesper.gather.preview.'+(window.vesperHeroName||'guest');
+function bag(){try{return JSON.parse(localStorage.getItem(bagKey()))||{items:{},cool:{}}}catch{return {items:{},cool:{}}}}
+function nodes(){if(special==='ride'||(!special&&place!==0))return [];return (resources[city()]||[]).map((name,i)=>({name,k:[186,193][i],id:city()+':'+i}))}
+function harvest(n){if(!nodes().some(a=>a.id===n.id)||near(cell(player.x,player.y),n.k)>1)return;const v=bag();if((v.cool[n.id]||0)>Date.now()){log('SYSTEM','아직 재생되지 않은 채집물입니다.','NPC');return}v.items[n.name]=(v.items[n.name]||0)+1;v.cool[n.id]=Date.now()+300000;try{localStorage.setItem(bagKey(),JSON.stringify(v));log('SYSTEM',n.name+' 1개 획득 · 로컬 체험','NPC')}catch{log('SYSTEM','채집 기록 저장 실패','NPC')}}
+const pouch=document.createElement('button');pouch.textContent='재료 주머니';pouch.onclick=()=>{const d=document.createElement('dialog');d.style.cssText='background:#f3e2b1;color:#51391f;border:5px double #92682e;padding:20px';const h=document.createElement('h2');h.textContent='재료 주머니 · 로컬 체험';d.append(h);for(const [n,q] of Object.entries(bag().items)){const p=document.createElement('p');p.textContent=n+' × '+q;d.append(p)}if(!Object.keys(bag().items).length)d.append('아직 채집한 재료가 없습니다.');const close=document.createElement('button');close.textContent='닫기';close.onclick=()=>d.close();d.append(close);d.onclose=()=>d.remove();document.body.append(d);d.showModal()};document.querySelector('.day-avatar').append(pouch);
+function restore(x,y){gatherIntent=null;exitIntent=null;
  let k=cell(x,y);if(!walk(k))k=190;
  Object.assign(player,center(k),{walk:false});player.tx=player.x;player.ty=player.y;route=[];intent=false
 }
@@ -193,7 +200,9 @@ function plan(goal,interact=false){
  route=[];for(let k=end;k!==start;k=prev.get(k))route.push(k);
  route.push(start);route.reverse();intent=interact;return true
 }
+const spriteLayer=document.createElement("canvas");spriteLayer.id="worldSprites";spriteLayer.width=W*2;spriteLayer.height=H*2;c.after(spriteLayer);const sg=spriteLayer.getContext("2d");
 function sprite(p,i,t){
+ const g=sg;g.setTransform(2,0,0,2,0,0);g.imageSmoothingEnabled=false;
  const img=Dolls.draw(p===player?(window.vesperLook||{tint:i}):(p.look||{tint:i}),p.dir||'down')
  const x=Math.round(p.x),y=Math.round(p.y)
  const phase=p.walk?Math.floor((p.distance||0)/3)%4:0
@@ -222,11 +231,11 @@ function move(p,s){let dx=p.tx-p.x,dy=p.ty-p.y,d=Math.hypot(dx,dy);p.walk=d>0.05
 const heldKeys=new Map();
 const directions={arrowup:-20,arrowdown:20,arrowleft:-1,arrowright:1,w:-20,s:20,a:-1,d:1};
 function canWalkInput(){return !document.documentElement.hasAttribute('data-entry')&&!document.querySelector('dialog[open]')&&$('overlay').classList.contains('hidden')&&mode==='town'&&!document.activeElement?.matches('input,textarea,select,[contenteditable=true]')}
-function heldStep(){if(!heldKeys.size)return false;const d=Array.from(heldKeys.values()).pop(),k=cell(player.x,player.y),next=k+d;if(!walk(next)||near(k,next)!==1)return false;route=[next];intent=false;exitIntent=links().find(a=>a.k===next)||null;return true}
+function heldStep(){if(!heldKeys.size)return false;const d=Array.from(heldKeys.values()).pop(),k=cell(player.x,player.y),next=k+d;if(!walk(next)||near(k,next)!==1)return false;route=[next];intent=false;exitIntent=null;return true}
 function frame(t){
  const dt=lastFrame?Math.min(2,(t-lastFrame)/16.667):1;lastFrame=t;
  if(!document.documentElement.hasAttribute('data-entry')&&mode==='town'){
-  rebuild();g.imageSmoothingEnabled=false;g.drawImage(bg,0,0);
+  rebuild();g.imageSmoothingEnabled=false;g.drawImage(bg,0,0);sg.setTransform(1,0,0,1,0,0);sg.clearRect(0,0,W*2,H*2);
   if(!canWalkInput())heldKeys.clear();
   let budget=.82*dt;
   while(budget>0.001){
@@ -238,7 +247,9 @@ function frame(t){
   }
   player.walk=route.length>0||!!(heldKeys.size&& !exitIntent && walk(cell(player.x,player.y)+Array.from(heldKeys.values()).pop())&&near(cell(player.x,player.y),cell(player.x,player.y)+Array.from(heldKeys.values()).pop())===1);
   if(exitIntent&&!route.length){const e=exitIntent;exitIntent=null;if(cell(player.x,player.y)===e.k)enterExit(e)}
+  if(gatherIntent&&!route.length){const n=gatherIntent;gatherIntent=null;harvest(n)}
   if(intent&&!route.length){intent=false;if(near(cell(player.x,player.y),object().cell)===1)useProp()}
+  for(const n of nodes()){const a=center(n.k);g.fillStyle='#503b26';g.fillRect(a.x-1,a.y-7,2,7);g.fillStyle='#62854b';g.fillRect(a.x-5,a.y-9,5,4);g.fillRect(a.x+1,a.y-12,5,5);g.fillStyle='#f3d58b';g.fillRect(a.x-2,a.y-14,4,4);g.font='8px sans-serif';g.textAlign='center';g.fillStyle='#fff0ba';g.fillText(n.name,a.x,a.y-17);g.textAlign='start'}
   for(const e of links()){const a=center(e.k);g.fillStyle='#51391f';g.fillRect(a.x-6,a.y-12,12,8);g.fillStyle='#ffe5a0';g.font='9px sans-serif';g.textAlign='center';g.fillText(e.n,a.x,a.y-15);g.fillText('▼',a.x,a.y-5);g.textAlign='start'}
   const o=center(object().cell);g.fillStyle='#362d32';g.fillRect(o.x-3,o.y-16,7,7);g.fillStyle='#ffe39c';g.fillRect(o.x,o.y-15+(Math.floor(t/500)%2),1,3);
   for(const p of [...vesperMap.peers.values(),player].sort((a,b)=>a.y-b.y)){if(p===player||(!special&&walk(cell(p.x,p.y))))sprite(p,p===player?(window.vesperAvatar ?? 3):p.i,t)}
@@ -248,9 +259,9 @@ function frame(t){
 }
 window.vesperMap={player,peers:new Map(),online:false,restore};
 restore(168,160);
-const mini=document.createElement('section');mini.id='worldMini';mini.innerHTML='<button id="miniToggle" aria-expanded="true">◆ 지도 ▾</button><div id="miniBody"><canvas id="miniCanvas" width="160" height="100"></canvas><small>● 내 위치 · 지역 이동</small><div id="miniLinks"></div></div>';document.querySelector('.stage').append(mini);const mc=mini.querySelector('canvas').getContext('2d');let miniPlace=-1;function updateMini(){if(mini.querySelector('#miniBody').hidden)return;if(miniScale===0){mc.drawImage(bg,0,0,160,100);mc.fillStyle='#c54d67';mc.fillRect(player.x/2-2,player.y/2-2,4,4);for(const e of links()){const a=center(e.k);mc.fillStyle='#ffe19a';mc.fillRect(a.x/2-2,a.y/2-2,4,4)}}else{mc.fillStyle='#e5d4a7';mc.fillRect(0,0,160,100);mc.fillStyle='#51391f';mc.font='9px sans-serif';const labels=miniScale===1?(special?['정류장',city()]:townPlaces.map(a=>a[0])):window.orbisData?.continents[0][7]||[];labels.forEach((n,i)=>mc.fillText(n,5+(i%2)*80,13+Math.floor(i/2)*20))}}mini.querySelector('#miniBody').hidden=true;mini.querySelector('#miniToggle').onclick=e=>{let b=mini.querySelector('#miniBody');b.hidden=!b.hidden;e.target.setAttribute('aria-expanded',String(!b.hidden));e.target.textContent=b.hidden?'◆ 지도 ▸':'◆ 지도 ▾'};mini.querySelector('#miniLinks').innerHTML='<button data-z="-1">−</button><button data-z="1">＋</button><small id="scaleLabel">현재 맵</small>';mini.querySelector('#miniBody small').textContent='● 내 위치 · 출입구';mini.querySelector('#miniLinks').onclick=e=>{const z=e.target.closest('[data-z]');if(!z)return;miniScale=Math.max(0,Math.min(3,miniScale+Number(z.dataset.z)));mini.querySelector('#scaleLabel').textContent=['현재 맵','도시','대륙','세계'][miniScale];if(miniScale===3){document.getElementById('orbisAtlas').showModal();miniScale=2;mini.querySelector('#scaleLabel').textContent='대륙'}};mini.querySelector('canvas').onclick=e=>{if(miniScale!==0)return;const a=e.target.getBoundingClientRect();const k=cell((e.clientX-a.left)/a.width*320,(e.clientY-a.top)/a.height*200);const ex=links().find(x=>x.k===k);exitIntent=null;if(plan(k)&&ex)exitIntent=ex};const prevAct=act;act=function(i){const before=place;prevAct(i);if(mode==='town'&&before!==place)restore(168,160)};
+const mini=document.createElement('section');mini.id='worldMini';mini.innerHTML='<button id="miniToggle" aria-expanded="true">◆ 지도 ▾</button><div id="miniBody"><canvas id="miniCanvas" width="160" height="100"></canvas><small>● 내 위치 · 지역 이동</small><div id="miniLinks"></div></div>';document.querySelector('.stage').append(mini);const mc=mini.querySelector('canvas').getContext('2d');let miniPlace=-1;function updateMini(){if(mini.querySelector('#miniBody').hidden)return;if(miniScale===0){mc.drawImage(bg,0,0,160,100);mc.fillStyle='#c54d67';mc.fillRect(player.x/2-2,player.y/2-2,4,4);for(const e of links()){const a=center(e.k);mc.fillStyle='#ffe19a';mc.fillRect(a.x/2-2,a.y/2-2,4,4)}}else{mc.fillStyle='#e5d4a7';mc.fillRect(0,0,160,100);mc.fillStyle='#51391f';mc.font='9px sans-serif';const labels=miniScale===1?(special?['정류장',city()]:townPlaces.map(a=>a[0])):window.orbisData?.continents[0][7]||[];labels.forEach((n,i)=>mc.fillText(n,5+(i%2)*80,13+Math.floor(i/2)*20))}}mini.querySelector('#miniBody').hidden=true;mini.querySelector('#miniToggle').onclick=e=>{let b=mini.querySelector('#miniBody');b.hidden=!b.hidden;e.target.setAttribute('aria-expanded',String(!b.hidden));e.target.textContent=b.hidden?'◆ 지도 ▸':'◆ 지도 ▾'};mini.querySelector('#miniLinks').innerHTML='<button data-z="-1">−</button><button data-z="1">＋</button><small id="scaleLabel">현재 맵</small>';mini.querySelector('#miniBody small').textContent='● 내 위치 · 출입구';mini.querySelector('#miniLinks').onclick=e=>{const z=e.target.closest('[data-z]');if(!z)return;miniScale=Math.max(0,Math.min(3,miniScale+Number(z.dataset.z)));mini.querySelector('#scaleLabel').textContent=['현재 맵','도시','대륙','세계'][miniScale];if(miniScale===3){document.getElementById('orbisAtlas').showModal();miniScale=2;mini.querySelector('#scaleLabel').textContent='대륙'}};mini.querySelector('canvas').onclick=e=>{if(miniScale!==0)return;const a=e.target.getBoundingClientRect();const k=cell((e.clientX-a.left)/a.width*320,(e.clientY-a.top)/a.height*200);const ex=links().find(x=>x.k===k);exitIntent=null;plan(k)};const prevAct=act;act=function(i){const before=place;prevAct(i);if(mode==='town'&&before!==place)restore(168,160)};
 const prior=draw;draw=function(){if(mode==='town'){rebuild();g.drawImage(bg,0,0)}else prior()};
-function investigate(){plan(object().cell,true)}
+function investigate(){exitIntent=null;gatherIntent=null;plan(object().cell,true)}
 actions=(function(original){return function(){if(mode!=='town')return original();if(special){$('actions').replaceChildren();const btn=document.createElement('button');btn.textContent=special==='ride'?'이동 중': '마부에게 말 걸기';btn.disabled=special==='ride';btn.onclick=investigate;$('actions').append(btn);return}const t=theme(),btn=document.createElement('button');btn.textContent=t.prop+' · '+t.command;btn.onclick=investigate;
  const icon=document.createElement('canvas'),im=mapBitmaps[place],box=object().box;icon.width=24;icon.height=20;icon.ariaHidden='true';
  const render=()=>{const ctx=icon.getContext('2d');ctx.imageSmoothingEnabled=false;ctx.drawImage(im,...box.slice(0,2),box[2]-box[0],box[3]-box[1],0,0,24,20)};
@@ -262,15 +273,15 @@ c.addEventListener('pointerdown',e=>{
  const box=c.getBoundingClientRect(),scale=Math.min(box.width/W,box.height/H);
  const x=(e.clientX-box.left-(box.width-W*scale)/2)/scale,y=(e.clientY-box.top-(box.height-H*scale)/2)/scale;
  if(x<0||x>=W||y<8||y>=H)return;
- const [left,top,right,bottom]=object().box;if(x>=left&&x<=right&&y>=top&&y<=bottom){investigate();return}
- exitIntent=null;const k=cell(x,y),ex=links().find(a=>a.k===k);if(ex&&plan(k)){exitIntent=ex;return}if(!plan(k)){route=[];intent=false;player.walk=false}
+ const node=nodes().find(a=>{const p=center(a.k);return Math.abs(x-p.x)<8&&Math.abs(y-(p.y-7))<10});gatherIntent=null;exitIntent=null;if(node){if(plan(node.k)){gatherIntent=node;intent=false}return}const clickedExit=links().find(a=>{const p=center(a.k);return Math.abs(x-p.x)<8&&Math.abs(y-(p.y-10))<9});if(clickedExit&&plan(clickedExit.k)){exitIntent=clickedExit;return}const [left,top,right,bottom]=object().box;if(x>=left&&x<=right&&y>=top&&y<=bottom){investigate();return}
+ exitIntent=null;const k=cell(x,y),ex=links().find(a=>a.k===k);if(!plan(k)){route=[];intent=false;player.walk=false}
 });
 window.addEventListener('keydown',e=>{
  if(!canWalkInput())return;
  const key=e.key.toLowerCase(),k=cell(player.x,player.y);
- if(key==='e'&&near(k,object().cell)===1){e.preventDefault();if(!e.repeat)useProp();return}
+ if(key==='e'){e.preventDefault();if(e.repeat)return;const ex=links().find(a=>near(k,a.k)<=1);const node=nodes().find(a=>near(k,a.k)<=1);if(ex){route=[];intent=false;gatherIntent=null;enterExit(ex)}else if(node)harvest(node);else if(near(k,object().cell)===1)useProp();return}
  const d=directions[key];if(!d)return;e.preventDefault();if(heldKeys.has(key))return;
- if(!heldKeys.size){route=[];intent=false;exitIntent=null;const target=center(k);if(Math.hypot(player.x-target.x,player.y-target.y)>.05)route=[k];}
+ if(!heldKeys.size){route=[];intent=false;exitIntent=null;gatherIntent=null;const target=center(k);if(Math.hypot(player.x-target.x,player.y-target.y)>.05)route=[k];}
  heldKeys.set(key,d);
 });
 window.addEventListener('keyup',e=>heldKeys.delete(e.key.toLowerCase()));
@@ -491,7 +502,7 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
       const state=choiceField(content,'현재 상태',moods,Math.max(0,moods.indexOf(p.rp_state)))
       const label=element('label','캐릭터 소개 · 240자'),bio=element('textarea','',label)
       bio.maxLength=240;bio.value=p.bio;bio.rows=4
-      button('수첩 저장',async()=>{
+      button('외형 및 소개 저장',async()=>{
         const a=read(),data=await rpc('profile',{p_id:id,p_edit:true,p_skin:a.skin,p_eyes:a.eyes,p_tint:a.tint,p_bio:bio.value,p_state:moods[+state.value]})
         display({...hero,...data});await refreshLook();account()
       })
@@ -756,13 +767,13 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
     if(!online.some(p=>p.zone===zone()&&p.id!==hero.id))element('p','현재 이 지역에는 나 혼자 있습니다.')
   }
   menu.onclick=async()=>{if(!hero){enterTitle();return}panel.showModal();account()}
-  const rpButton=document.createElement('button');rpButton.textContent='RP 수첩'
+  const rpButton=document.createElement('button');rpButton.textContent='외형 꾸미기'
   const shopButton=document.createElement('button');shopButton.textContent='옷장·거래'
   const shortcuts=document.createElement('div');shortcuts.hidden=true
-  shortcuts.append(rpButton,shopButton);document.querySelector('.day-avatar').after(shortcuts)
-  rpButton.onclick=()=>{panel.showModal();roleCard().catch(report)}
-  shopButton.onclick=()=>{panel.showModal();wardrobe(place===3?'상점':'옷장').catch(report)}
-  window.vesperVisitMarket=()=>{if(hero)shopButton.click()}
+  shortcuts.id="appearanceShortcuts";shortcuts.hidden=false;shortcuts.append(rpButton,shopButton);document.querySelector('.day-avatar').after(shortcuts)
+  rpButton.onclick=()=>{if(!hero){enterTitle();return}panel.showModal();roleCard().catch(report)}
+  shopButton.onclick=()=>{if(!hero){enterTitle();return}panel.showModal();wardrobe('옷장').catch(report)}
+  window.vesperVisitMarket=()=>{if(hero){panel.showModal();wardrobe('상점').catch(report)}}
   $('onlineClose').onclick=()=>panel.close()
   async function action(type,i) {
     try{display(await rpc('action',{p_id:hero.id,p_revision:hero.revision,p_action:type,p_slot:i}))}
