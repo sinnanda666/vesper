@@ -506,17 +506,20 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
     return data
   }
   function look(c){return {skin:c.skin||0,eyes:c.eyes||0,tint:c.tint||0,worn:c.worn||{}}}
-  const portraitCache=new Map();let ownPhotoURL='',ownPhotoID='',photoRev=Date.now(),activePortrait=null,photoFetchSeq=0;
+  const portraitCache=new Map();let ownPhotoURL='',ownPhotoID='',photoRev=Date.now(),activePortrait=null,photoFetchSeq=0,ownPhotoPending=null,photoLastAttempt=0,photoProblem='';
   const bucket=()=>db.storage.from('vesper-portraits');
   const publicPhoto=(path,rev=photoRev)=>bucket().getPublicUrl(path).data.publicUrl+'?v='+encodeURIComponent(rev);
+  const blobPhoto=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=()=>reject(Error('이미지를 읽을 수 없다.'));r.readAsDataURL(blob)});
+  const probePhoto=url=>new Promise(resolve=>{if(!url)return resolve(false);const im=new Image();let done=false;const finish=v=>{if(done)return;done=true;clearTimeout(timeout);resolve(v)};const timeout=setTimeout(()=>finish(false),5000);im.onload=()=>finish(true);im.onerror=()=>finish(false);im.src=url});
+  async function resolvePhoto(path,rev){try{const url=publicPhoto(path,rev);if(await probePhoto(url))return url}catch{};try{const {data,error}=await bucket().download(path);if(!error&&data){const url=await blobPhoto(data);if(await probePhoto(url))return url}if(error)photoProblem=error.message||String(error)}catch(e){photoProblem=e.message||String(e)}return ''}
   const ownPath=()=>{if(!user?.id)throw Error('로그인 세션을 확인하세요.');return user.id+'.jpg'};
   function setCardPhoto(url){const im=$('cardPhoto'),empty=$('cardPhotoEmpty');im.onload=null;im.onerror=null;if(!url){im.hidden=true;im.removeAttribute('src');empty.hidden=false;return}im.onload=()=>{im.hidden=false;empty.hidden=true};im.onerror=()=>{im.hidden=true;empty.hidden=false};im.src=url;}
-  function resetPortrait(){++photoFetchSeq;ownPhotoURL='';ownPhotoID='';activePortrait=null;portraitCache.clear();setCardPhoto('')}
+  function resetPortrait(){++photoFetchSeq;ownPhotoURL='';ownPhotoID='';ownPhotoPending=null;photoLastAttempt=0;photoProblem='';activePortrait=null;portraitCache.clear();setCardPhoto('')}
   function updateOwnPhoto(url){ownPhotoURL=url;ownPhotoID=String(hero?.id||'');setCardPhoto(url);renderLog();if(window.vesperCurrentRPLine&&window.vesperRPActor?.(window.vesperCurrentRPLine)?.id===ownPhotoID)paintRPFace($('face'),window.vesperCurrentRPLine);if(activePortrait&&activePortrait.id===ownPhotoID)activePortrait.paint(url);}
   async function registerPhotoOwner(id){return rpc('portrait_owner',{p_character:String(id),p_register:true})}
-  async function loadOwnPhoto(){const id=String(hero?.id||''),seq=++photoFetchSeq;if(!id||!user?.id)return;ownPhotoID=id;const url=publicPhoto(ownPath());const ok=await new Promise(resolve=>{const im=new Image();im.onload=()=>resolve(true);im.onerror=()=>resolve(false);im.src=url});if(seq!==photoFetchSeq||String(hero?.id)!==id)return;updateOwnPhoto(ok?url:'');if(ok)registerPhotoOwner(id).catch(()=>{});}
-  window.vesperRPActor=a=>{if(!hero||!['RP','행동','OOC'].includes(a.k))return null;const raw=a.actor, id=raw?.id!=null?String(raw.id):'';if(id===String(hero.id)||id===String(user?.id)||(!id&&a.n===hero.name))return {id:String(hero.id),name:hero.name,look:look(hero)};const candidates=online.filter(p=>p.name===a.n),p=(id?online.find(p=>String(p.id)===id):null)||(candidates.length===1?candidates[0]:null);if(p)return {id:String(p.id),name:p.name,look:p.look};if(id)return {id,name:a.n,look:raw?.look||{tint:3}};return null};
-  window.vesperRPPhoto=async actor=>{if(!actor?.id||!hero)return '';if(String(hero.id)===actor.id)return ownPhotoURL;const prev=portraitCache.get(actor.id);if(prev&&Date.now()-prev.at<60000)return prev.promise;const promise=(async()=>{try{const mapping=await rpc('portrait_owner',{p_character:actor.id,p_register:false});return mapping?publicPhoto(mapping+'.jpg',Math.floor(Date.now()/60000)):''}catch{return ''}})();portraitCache.set(actor.id,{at:Date.now(),promise});return promise};
+  async function loadOwnPhoto(force=false){const id=String(hero?.id||'');if(!id||!user?.id)return '';if(ownPhotoPending)return ownPhotoPending;if(!force&&ownPhotoID===id&&Date.now()-photoLastAttempt<15000)return ownPhotoURL;const seq=++photoFetchSeq;ownPhotoID=id;photoLastAttempt=Date.now();photoProblem='';const task=(async()=>{const url=await resolvePhoto(ownPath(),Date.now());if(seq!==photoFetchSeq||String(hero?.id)!==id)return '';if(url){updateOwnPhoto(url);registerPhotoOwner(id).catch(()=>{});}else if(!ownPhotoURL){setCardPhoto('');if(activePortrait?.id===id)activePortrait.paint('');}return ownPhotoURL})();ownPhotoPending=task;try{return await task}finally{if(ownPhotoPending===task)ownPhotoPending=null}}
+  window.vesperRPActor=a=>{if(!hero||!['RP','행동','OOC'].includes(a.k))return null;const raw=a.actor, id=raw?.id!=null?String(raw.id):'';if(id===String(hero.id)||id===String(user?.id)||(a.n===hero.name&&(!id||!online.some(p=>String(p.id)===id&&String(p.id)!==String(hero.id)))))return {id:String(hero.id),name:hero.name,look:look(hero)};const candidates=online.filter(p=>p.name===a.n),p=(id?online.find(p=>String(p.id)===id):null)||(candidates.length===1?candidates[0]:null);if(p)return {id:String(p.id),name:p.name,look:p.look};if(id)return {id,name:a.n,look:raw?.look||{tint:3}};return null};
+  window.vesperRPPhoto=async actor=>{if(!actor?.id||!hero)return '';if(String(hero.id)===actor.id)return ownPhotoURL||await loadOwnPhoto();const prev=portraitCache.get(actor.id);if(prev&&Date.now()-prev.at<15000)return prev.promise;const promise=(async()=>{try{const mapping=await rpc('portrait_owner',{p_character:actor.id,p_register:false});return mapping?await resolvePhoto(mapping+'.jpg',Math.floor(Date.now()/60000)):''}catch{return ''}})();portraitCache.set(actor.id,{at:Date.now(),promise});return promise};
   $('cardPhotoButton').onclick=()=>window.vesperOpenProfile?.();
   function choiceField(parent,title,options,value){
     const wrap=element('label',title,parent),field=element('select','',wrap)
@@ -544,7 +547,7 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
       const photo=element('img','',photoArea);photo.className='rpPortrait';photo.alt=p.name+' 프로필 사진';photo.hidden=true;
       const canvas=element('canvas','',photoArea);canvas.width=80;canvas.height=112;Dolls.preview(canvas,p);
       const paintPhoto=url=>{photo.onload=null;photo.onerror=null;if(!url){photo.hidden=true;canvas.hidden=false;photo.removeAttribute('src');return}photo.onload=()=>{photo.hidden=false;canvas.hidden=true};photo.onerror=()=>{photo.hidden=true;canvas.hidden=false};photo.src=url};
-      if(own){activePortrait={id:String(id),paint:paintPhoto};paintPhoto(ownPhotoURL);if(ownPhotoID!==String(id))loadOwnPhoto().catch(()=>{});}
+      if(own){activePortrait={id:String(id),paint:paintPhoto};paintPhoto(ownPhotoURL);if(!ownPhotoURL||ownPhotoID!==String(id))loadOwnPhoto(true).catch(()=>{});}
       else window.vesperRPPhoto({id:String(id)}).then(url=>{if(ticket===renderVersion)paintPhoto(url)});
       let saveSelectedPhoto=null;
       if(own){
@@ -557,9 +560,9 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
         const paint=()=>{if(!bitmap)return;const g=preview.getContext('2d'),k=Math.max(384/bitmap.width,384/bitmap.height)*Number(zoom.value),w=bitmap.width*k,h=bitmap.height*k;g.fillStyle='#fff';g.fillRect(0,0,384,384);g.drawImage(bitmap,(384-w)*(1+Number(x.value))/2,(384-h)*(1+Number(y.value))/2,w,h);crop.hidden=false;pendingPhoto=true;savePhoto.disabled=false;photoStatus.textContent='미리보기 · 아직 저장되지 않았습니다.'};
         for(const f of [zoom,x,y])f.oninput=paint;
         file.onchange=async()=>{try{const f=file.files[0];if(!f)return;if(f.size>10485760||!['image/jpeg','image/png','image/webp'].includes(f.type))throw Error('JPG, PNG, WEBP · 10MB 이하만 가능합니다.');const img=await new Promise((resolve,reject)=>{const im=new Image(),url=URL.createObjectURL(f);im.onload=()=>{URL.revokeObjectURL(url);resolve(im)};im.onerror=()=>{URL.revokeObjectURL(url);reject(Error('사진을 열 수 없습니다.'))};im.src=url});bitmap=img;zoom.value=1;x.value=y.value=0;paint()}catch(e){photoStatus.textContent=e.message;report(e)}};
-        saveSelectedPhoto=async()=>{if(!pendingPhoto)return;if(savingPhoto)throw Error('사진 저장 중입니다.');savingPhoto=true;savePhoto.disabled=true;file.disabled=true;photoStatus.textContent='사진을 압축하고 저장하는 중…';try{let blob;for(let q=.88;q>=.12;q-=.08){blob=await new Promise(r=>preview.toBlob(r,'image/jpeg',q));if(blob&&blob.size<=100000)break}if(!blob||blob.size>100000)throw Error('사진을 100KB 이하로 압축하지 못했습니다.');const path=ownPath();const {error}=await bucket().upload(path,blob,{upsert:true,contentType:'image/jpeg',cacheControl:'60'});if(error)throw error;photoRev=Date.now();++photoFetchSeq;const url=publicPhoto(path);updateOwnPhoto(url);pendingPhoto=false;crop.hidden=true;photoStatus.textContent='사진 저장 완료 · '+Math.ceil(blob.size/1024)+'KB';try{await registerPhotoOwner(id)}catch(e){photoStatus.textContent+=' · 다른 유저 표시 연결 실패: '+(e.message||e);report(e)}}catch(e){photoStatus.textContent='저장 실패: '+(e.message||e);throw e}finally{savingPhoto=false;file.disabled=false;savePhoto.disabled=!pendingPhoto}};
-        const row=element('div','',photoArea);row.className='portrait-actions';const savePhoto=button('사진 저장',()=>saveSelectedPhoto(),row);savePhoto.disabled=true;
-        button('사진 삭제',async()=>{const {error}=await bucket().remove([ownPath()]);if(error)throw error;++photoFetchSeq;updateOwnPhoto('');pendingPhoto=false;crop.hidden=true;file.value='';savePhoto.disabled=true;photoStatus.textContent='등록한 사진을 삭제했습니다.'},row);
+        saveSelectedPhoto=async()=>{if(!pendingPhoto)return;if(savingPhoto)throw Error('사진 저장 중입니다.');savingPhoto=true;savePhoto.disabled=true;file.disabled=true;photoStatus.textContent='사진을 압축하고 저장하는 중…';try{let blob;for(let q=.88;q>=.12;q-=.08){blob=await new Promise(r=>preview.toBlob(r,'image/jpeg',q));if(blob&&blob.size<=100000)break}if(!blob||blob.size>100000)throw Error('사진을 100KB 이하로 압축하지 못했습니다.');const path=ownPath();const {error}=await bucket().upload(path,blob,{upsert:true,contentType:'image/jpeg',cacheControl:'60'});if(error)throw error;photoRev=Date.now();++photoFetchSeq;const url=await blobPhoto(blob);photoLastAttempt=Date.now();updateOwnPhoto(url);pendingPhoto=false;crop.hidden=true;photoStatus.textContent='사진 저장 완료 · '+Math.ceil(blob.size/1024)+'KB';try{await registerPhotoOwner(id)}catch(e){photoStatus.textContent+=' · 다른 유저 표시 연결 실패: '+(e.message||e);report(e)}}catch(e){photoStatus.textContent='저장 실패: '+(e.message||e);throw e}finally{savingPhoto=false;file.disabled=false;savePhoto.disabled=!pendingPhoto}};
+        const row=element('div','',photoArea);row.className='portrait-actions';button('사진 다시 불러오기',async()=>{photoStatus.textContent='저장소의 사진을 확인하는 중…';const url=await loadOwnPhoto(true);photoStatus.textContent=url?'등록된 사진을 불러왔다.':'사진을 불러오지 못했다. '+(photoProblem||'등록된 사진 또는 저장소 접근 권한을 확인한다.');},row);const savePhoto=button('사진 저장',()=>saveSelectedPhoto(),row);savePhoto.disabled=true;
+        button('사진 삭제',async()=>{const {error}=await bucket().remove([ownPath()]);if(error)throw error;++photoFetchSeq;ownPhotoPending=null;photoLastAttempt=Date.now();updateOwnPhoto('');pendingPhoto=false;crop.hidden=true;file.value='';savePhoto.disabled=true;photoStatus.textContent='등록한 사진을 삭제했습니다.'},row);
       }
 
       if(id!==hero.id){element('p',p.rp_state);element('p',p.bio||'작성된 소개가 없습니다.')}
@@ -661,7 +664,7 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
         rpBubbles.set(p.name,{text:(p.kind==='행동'?'* ':'')+Array.from(p.text).slice(0,22).join(''),until:performance.now()+5500})
       }
       if(history.length>=150)history.splice(0,history.length-149)
-      log(p.name,p.text,p.kind,{id:p.character_id??p.sender_id??p.id??null})
+      log(p.name,p.text,p.kind,{id:p.character_id??p.sender_id??(online.some(o=>String(o.id)===String(p.id))?p.id:null)})
     }),null,valid)
   }
   async function rooms() {
@@ -1437,7 +1440,31 @@ const combatPlace=['길드 훈련장','망자의 대성당','은빛 수로'];
 const battleRatio=(n,m)=>Math.max(0,Math.min(100,100*n/Math.max(1,m)));
 const combatTargetBox=document.createElement('div');combatTargetBox.id='combatTargetBox';$('actions').before(combatTargetBox);combatTargetBox.hidden=true;
 const originalLog=renderLog;renderLog=function(){originalLog();if(combatMode&&!onlyRP){const log=$('log');for(const text of combatLog){const e=el(log,'div',undefined,'entry combat-entry');el(e,'b','◆ COMBAT');el(e,'div',text)}if(combatDrawing)log.scrollTop=log.scrollHeight;}};
-const priorDraw=draw;draw=function(){if(!combatMode)return priorDraw();if(combatArt?.naturalWidth){g.imageSmoothingEnabled=false;g.clearRect(0,0,c.width,c.height);g.drawImage(combatArt,0,0,c.width,c.height)}};
+const combatStage=c.parentElement;
+const scenery=document.createElement('canvas');scenery.id='combatScenery';scenery.setAttribute('aria-hidden','true');combatStage.insertBefore(scenery,c);
+const cathedralScenery=new Image();let sceneryKey='';
+cathedralScenery.onload=()=>{sceneryKey='';paintCombatScenery()};cathedralScenery.src=VesperArt.depths[0];
+const scenerySource=document.createElement('canvas');scenerySource.width=320;scenerySource.height=200;
+const scenerySourceCtx=scenerySource.getContext('2d',{willReadFrequently:true});
+function sceneryCoord(v,n,band){if(v>=0&&v<n)return v;const left=v<0,d=left?-v-1:v-n,t=d%(2*band),m=t<band?t:2*band-1-t;return left?m:n-1-m;}
+function paintCombatScenery(){
+ if(!combatMode||!combatArt?.naturalWidth){combatStage.removeAttribute('data-scenery');sceneryKey='';return;}
+ const w=c.clientWidth,h=c.clientHeight,top=4,extra=Math.max(0,c.offsetTop-top);if(w<1||h<1)return;
+ const sourceW=320,sourceH=200,scale=Math.max(sourceW/w,sourceH/h),W=Math.max(sourceW,Math.round(w*scale)),H=Math.max(sourceH,Math.round((h+extra)*scale));
+ const x0=Math.round((W-sourceW)/2),y0=Math.round(extra*scale+(h*scale-sourceH)/2);
+ const bg=combatArt.getAttribute('src')===VesperArt.depths[1]&&cathedralScenery.naturalWidth?cathedralScenery:combatArt;
+ const key=[combatArt.getAttribute('src')===VesperArt.depths[2]?2:1,w,h,extra,bg===cathedralScenery].join(':');if(key===sceneryKey)return;sceneryKey=key;
+ scenery.style.left=c.offsetLeft+'px';scenery.style.top=top+'px';scenery.style.width=w+'px';scenery.style.height=(h+extra)+'px';scenery.width=W;scenery.height=H;
+ scenerySourceCtx.imageSmoothingEnabled=false;scenerySourceCtx.clearRect(0,0,sourceW,sourceH);scenerySourceCtx.drawImage(bg,0,0,sourceW,sourceH);
+ const pixels=scenerySourceCtx.getImageData(0,0,sourceW,sourceH).data,ctx=scenery.getContext('2d'),frame=ctx.createImageData(W,H),out=frame.data;
+ // Mirror only architectural edge strips, never repeat or distort the central monster.
+ const xs=Array.from({length:W},(_,x)=>sceneryCoord(x-x0,sourceW,64));
+ for(let y=0;y<H;y++){const sy=sceneryCoord(y-y0,sourceH,36);for(let x=0;x<W;x++){const i=(sy*sourceW+xs[x])*4,j=(y*W+x)*4;out[j]=pixels[i];out[j+1]=pixels[i+1];out[j+2]=pixels[i+2];out[j+3]=255;}}
+ ctx.putImageData(frame,0,0);ctx.imageSmoothingEnabled=false;ctx.drawImage(combatArt,x0,y0,sourceW,sourceH);combatStage.setAttribute('data-scenery','ready');
+}
+const sceneryObserver=new ResizeObserver(()=>paintCombatScenery());sceneryObserver.observe(c);sceneryObserver.observe(combatStage);
+const priorDraw=draw;draw=function(){if(!combatMode){combatStage.removeAttribute('data-scenery');sceneryKey='';return priorDraw();}if(combatArt?.naturalWidth){g.imageSmoothingEnabled=false;g.clearRect(0,0,c.width,c.height);g.drawImage(combatArt,0,0,c.width,c.height);paintCombatScenery();}};
+
 function enterCombat(type,kind){if(d.open)d.close();if(partyDialog.open)partyDialog.close();if(combatMode!==type){combatSignature='';combatLog=[];queue.length=0;clearInterval(timer);clearTimeout(holdTimer);busy=false;window.vesperCurrentRPLine=null;}combatMode=type;mode='dungeon';document.body.classList.remove('day','dialog-open');document.body.classList.add('vesper-combat');document.querySelector('.left .label').textContent='원정대';document.querySelectorAll('.left .label')[1].textContent='COMBAT RECORD';$('overlay').classList.add('hidden');$('enemy').classList.remove('hidden');document.querySelectorAll('header button,.mobile-nav button').forEach(b=>b.classList.toggle('active',b.getAttribute('onclick')==="view('dungeon')"));const src=VesperArt.depths[kind===2?2:1]||VesperArt.depths[1];if(!combatArt||combatArt.getAttribute('src')!==src){combatArt=new Image();combatArt.onload=()=>draw();combatArt.src=src;}draw();$('location').textContent='DUNGEON / '+combatPlace[kind];$('sceneTitle').textContent=kind===0?'I · TRAINING':kind===2?'II · SILVER WATERWAY':'III · SEPULCHRE';}
 function exitCombat(){combatMode='';combatSignature='';combatLog=[];combatAction=()=>{};combatTargetBox.hidden=true;combatTargetBox.replaceChildren();document.body.classList.remove('vesper-combat');document.querySelectorAll('.left .label')[1].textContent='QUEST';renderLog();}
 function combatMeter(p,label,v,max,kind=''){const line=el(p,'div',undefined,'combat-meter-label');el(line,'span',label);el(line,'span',`${v}/${max}`);const bar=el(p,'div',undefined,'bar '+kind);const f=el(bar,'i');f.style.width=battleRatio(v,max)+'%';}
@@ -1514,3 +1541,30 @@ setInterval(()=>{if(!document.documentElement.hasAttribute('data-entry')&&!state
  const d=document.createElement('dialog');d.id='vesperAdmin';d.innerHTML='<div class="admin-head"><h2>오르비스 운영실</h2><button data-close>닫기</button></div><p>화면 미리보기 · 실제 서버의 유저, 재화, 퀘스트 및 공략 기록을 변경하지 않는다.</p><div class="admin-tools"><button data-size="100%">데스크톱</button><button data-size="768px">태블릿</button><button data-size="390px">모바일</button><button data-reset>시험 초기화</button></div><div class="frame-wrap"></div>';document.body.append(d);let iframe=null;const mount=()=>{iframe?.remove();iframe=document.createElement('iframe');iframe.title='격리된 VESPER 게임 미리보기';iframe.setAttribute('sandbox','allow-scripts allow-modals');const url=new URL(location.href);url.search='?vesper_preview=1';url.hash='';iframe.src=url.href;iframe.style.width=d.dataset.size||'100%';d.querySelector('.frame-wrap').append(iframe)};d.querySelector('[data-close]').onclick=()=>d.close();d.querySelector('[data-reset]').onclick=mount;d.querySelectorAll('[data-size]').forEach(b=>b.onclick=()=>{d.dataset.size=b.dataset.size;if(iframe)iframe.style.width=b.dataset.size});d.addEventListener('close',()=>{iframe?.remove();iframe=null});window.vesperAdminOpen=()=>{if(!d.open)d.showModal();mount()};
 })();
 </script>
+
+<style id="combat-proportions-v2">
+body.vesper-combat .stage {display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:4px;padding:4px;min-height:0;isolation:isolate;background:#100d20}
+body.vesper-combat .stage>canvas#art {position:relative!important;grid-row:2;grid-column:1;inset:auto!important;width:100%!important;height:100%!important;min-height:0;object-fit:contain!important;object-position:center center;align-self:stretch;justify-self:stretch;z-index:0}
+body.vesper-combat .stage:before {top:1px;left:50%;width:min(20%,120px);height:26px;background-size:contain;z-index:1}
+body.vesper-combat .stage:after {background-size:12px 96px,12px 96px,100% 25px;opacity:.65;pointer-events:none;z-index:1}
+body.vesper-combat .sceneTitle {top:4px;left:4px;font-size:10px;max-width:36%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:3px;border-width:3px;border-image-width:3px;z-index:2}
+body.vesper-combat .enemy {position:relative;grid-row:1;grid-column:1;justify-self:end;align-self:start;top:auto;left:auto;transform:none;width:min(44%,240px);min-width:0;box-sizing:border-box;padding:3px 6px 4px;border-width:4px;border-image-width:4px;margin:0;text-align:center;font-size:11px;line-height:1.25;z-index:2}
+body.vesper-combat .enemy b {display:block;overflow-wrap:anywhere;font-size:11px;line-height:1.2;margin:0}
+body.vesper-combat .enemy .bar {height:7px;margin:3px 0 2px;border-width:1px}
+body.vesper-combat #enemyNum {font-size:10px;line-height:1.1;display:block;font-variant-numeric:tabular-nums}
+body.vesper-combat .dialogue {position:relative;grid-row:3;grid-column:1;left:auto!important;right:auto!important;bottom:auto!important;min-height:0!important;max-height:none;box-sizing:border-box;width:100%;padding:6px 9px!important;border-width:7px;border-image-width:7px;gap:9px;align-items:center;overflow:visible;background-color:#23163f;z-index:3}
+body.vesper-combat .dialogue>div {min-width:0;flex:1;align-self:center}
+body.vesper-combat .dialogue b {font-size:12px;margin:0 0 4px;line-height:1.2}
+body.vesper-combat .dialogue p {font-size:12px;line-height:1.5;max-height:4.5em;overflow:auto;overflow-wrap:anywhere;margin:0;padding-right:12px}
+body.vesper-combat .dialogue #face.rp-photo {width:clamp(48px,5vw,76px)!important;height:clamp(48px,5vw,76px)!important;aspect-ratio:1;object-fit:cover;flex:0 0 auto;border:2px solid #9b86b6;outline:1px solid #352446;image-rendering:auto;align-self:center}
+body.vesper-combat .dialogue:before,body.vesper-combat .dialogue:after {width:22px;height:22px;background-size:22px;top:-9px}
+body.vesper-combat .dialogue:before{left:-8px}body.vesper-combat .dialogue:after{right:-8px}
+body.vesper-combat .dialogue .next{right:6px;bottom:4px;font-size:11px}
+@media(max-width:700px){body.vesper-combat .stage{height:clamp(280px,45dvh,430px);min-height:280px}body.vesper-combat .enemy{width:min(55%,190px);font-size:10px}body.vesper-combat .enemy b{font-size:10px}body.vesper-combat .stage:before{display:none}body.vesper-combat .sceneTitle{max-width:40%;font-size:9px}body.vesper-combat .dialogue{padding:4px 6px!important;border-width:5px;border-image-width:5px;gap:6px}body.vesper-combat .dialogue #face.rp-photo{width:48px!important;height:48px!important}body.vesper-combat .dialogue p{font-size:11px;max-height:4.5em}}
+@media(max-height:540px) and (orientation:landscape){body.vesper-combat .stage{min-height:220px}body.vesper-combat .dialogue #face.rp-photo{width:44px!important;height:44px!important}}
+</style>
+<style id="combat-scenery-fill">
+#combatScenery{display:none!important}
+body.vesper-combat .stage[data-scenery="ready"]>#combatScenery{display:block!important;position:absolute!important;inset:auto;object-fit:fill!important;image-rendering:pixelated;z-index:0;pointer-events:none;max-width:none;max-height:none}
+body.vesper-combat .stage[data-scenery="ready"]>canvas#art{opacity:0}
+</style>
