@@ -100,19 +100,72 @@ history.length=0;queue.length=0;clearInterval(timer);clearTimeout(holdTimer);bus
  Dolls.preview($('avatar'),window.vesperLook||{tint:+$('avatarChoice').value})
 }drawAvatar();</script>
 <style>body.day #art{cursor:crosshair;image-rendering:pixelated;touch-action:manipulation}</style><script>(()=>{
-const W=320,H=200, spots=[[160,108],[65,65],[245,65],[245,148],[65,148],[160,28]];let player={x:160,y:145,tx:160,ty:145},target=-1,people=Array.from({length:9},(_,i)=>({x:90+i*15,y:95+(i%3)*20,tx:160,ty:110,i:i%4}));const bg=document.createElement('canvas');bg.width=W;bg.height=H;
-const b=bg.getContext('2d');let renderedPlace=-1;
+const W=320,H=200,S=16,COLS=20,ROWS=12;
+const districts=[
+ {prop:'분수',command:'수반 조사',line:'수반 가장자리의 황동 명판에 새겨져 있다. 「은빛 수로에서 솔리스로.」',water:true},
+ {prop:'의뢰 게시판',command:'의뢰 읽기',line:'길드 의뢰 · 망자의 대성당. 황혼의 성문에서 원정 목록을 열고 수문장의 제단을 조사하라.'},
+ {prop:'선술집 난로',command:'소문 듣기',line:'주인이 잔을 닦으며 속삭인다. “수로의 빗장이 잠겼다면 배수 바퀴부터 찾아봐.”',wood:true},
+ {prop:'포목 좌판',command:'상품 보기',line:'리넨과 염색 견본이 가지런히 걸려 있다. 로그인하면 상점에서 옷을 살 수 있다.'},
+ {prop:'여관 침상',command:'휴식하기',line:'여관 주인이 조용한 방으로 안내한다.',wood:true},
+ {prop:'원정 표석',command:'원정 목록 열기',line:'성문 밖의 원정을 살핀다.'}
+];
+const player={x:168,y:160,tx:168,ty:160},bg=document.createElement('canvas');
+bg.width=W;bg.height=H;
+const b=bg.getContext('2d');let renderedPlace=-1,route=[],intent=false,lastFrame=0;
+const theme=()=>districts[place];
+// Traversable columns by row, aligned to the six original 320×200 paintings.
+const lanes=[
+ ['9-10','7-12','5-7 12-14','2-5 14-15','3-5 14-15','5 14','5-14','6-13','6-13','6-13','6-13','4-15'],
+ ['','','','','','','3-16','3-16','2-17','2-17','4-15','5-14'],
+ ['','','','','7-12','7-12','7-12','7-12','7-12','7-12','7-12','5-14'],
+ ['8-11','8-11','8-11','8-11','7-12','6-13','6-13','6-13','6-13','5-14','5-14','5-14'],
+ ['','','6-13','6-13','6-13','6-13','6-13','6-13','6-13','6-13','6-13','7-12'],
+ ['','','','','','5-14','5-14','5-14','7-12','7-12','7-12','6-13']
+].map(rows=>rows.map(row=>new Set(row.split(' ').filter(Boolean).flatMap(range=>{
+ const [lo,hi=lo]=range.split('-').map(Number);return Array.from({length:hi-lo+1},(_,i)=>lo+i)
+}))));
+const objects=[
+ {cell:110,box:[97,40,224,103]}, {cell:110,box:[85,31,235,110]},
+ {cell:70,box:[116,18,206,70]}, {cell:114,box:[235,54,317,113]},
+ {cell:174,box:[232,130,312,162]}, {cell:90,box:[112,17,211,85]}
+];
+const object=()=>objects[place];
+function tile(x,y){return lanes[place][y]?.has(x)?'.':'#'}
+const center=k=>({x:(k%20)*S+8,y:Math.floor(k/20)*S+16});
+const cell=(x,y)=>Math.floor((y-8)/S)*20+Math.floor(x/S);
+function walk(k){return k>=0&&k<240&&tile(k%20,Math.floor(k/20))==='.'}
+function near(a,k){return Math.abs(a%20-k%20)+Math.abs(Math.floor(a/20)-Math.floor(k/20))}
+function restore(x,y){
+ let k=cell(x,y);if(!walk(k))k=190;
+ Object.assign(player,center(k),{walk:false});player.tx=player.x;player.ty=player.y;route=[];intent=false
+}
 function rebuild(){
- const img=mapBitmaps[place]
- if(renderedPlace===place||!img.complete||!img.naturalWidth)return
- renderedPlace=place;b.imageSmoothingEnabled=false;b.drawImage(img,0,0,W,H)
+ const img=mapBitmaps[place];if(renderedPlace===place||!img.complete||!img.naturalWidth)return;
+ renderedPlace=place;b.imageSmoothingEnabled=false;b.drawImage(img,0,0,W,H);
+}
+function useProp(){
+ const t=theme();if(place===5){view('dungeon');return}
+ if(place===3&&vesperMap.online){window.vesperVisitMarket();return}
+ if(place===4)act(4);
+ log(t.prop,t.line,'NPC')
+}
+function plan(goal,interact=false){
+ const start=cell(player.x,player.y);if(!walk(start)||(!interact&&!walk(goal)))return false;
+ const queue=[start],prev=new Map([[start,-1]]);let end;
+ for(let i=0;i<queue.length;i++){
+  const k=queue[i];if(interact?near(k,goal)===1:k===goal){end=k;break}
+  for(const n of [k-20,k-1,k+1,k+20])if(walk(n)&&!prev.has(n)){prev.set(n,k);queue.push(n)}
+ }
+ if(end===undefined)return false;
+ route=[];for(let k=end;k!==start;k=prev.get(k))route.push(k);
+ route.push(start);route.reverse();intent=interact;return true
 }
 function sprite(p,i,t){
  const img=Dolls.draw(p===player?(window.vesperLook||{tint:i}):(p.look||{tint:i}),p.dir||'down')
  const x=Math.round(p.x),y=Math.round(p.y)
  const phase=p.walk?Math.floor((p.distance||0)/3)%4:0
  const bob=phase%2
- g.save();g.translate(x,y);g.fillStyle='#172324';g.fillRect(-6,0,12,2)
+ g.save();g.translate(x,y);g.scale(.5,.5);g.fillStyle='#172324';g.fillRect(-6,0,12,2)
  if(p.dir==='left')g.scale(-1,1)
  const w=img.width,h=img.height,left=-Math.floor(w/2),knee=h-7
  g.drawImage(img,0,0,w,knee,left,-h-bob,w,knee)
@@ -120,29 +173,59 @@ function sprite(p,i,t){
  g.drawImage(img,0,knee,mid,7,left,-7+step,mid,7)
  g.drawImage(img,mid,knee,w-mid,7,left+mid,-7-step,w-mid,7)
  g.restore()
- if(p===player){g.fillStyle='#151a26';g.fillRect(x-3,y-h-5,7,3);g.fillStyle='#ffeeac';g.fillRect(x-2,y-h-5,5,1);g.fillRect(x-1,y-h-4,3,1)}
+ if(p===player){g.fillStyle='#151a26';g.fillRect(x-3,y-h*.5-5,7,3);g.fillStyle='#ffeeac';g.fillRect(x-2,y-h*.5-5,5,1);g.fillRect(x-1,y-h*.5-4,3,1)}
  else if(vesperMap.online && typeof p.name==='string'){
-  g.font='8px monospace';g.textAlign='center';g.fillStyle='#111820';g.fillText(p.name.slice(0,16),x+1,y-h-2)
-  g.fillStyle='#e2f1d9';g.fillText(p.name.slice(0,16),x,y-h-3);g.textAlign='start'
+  g.font='8px monospace';g.textAlign='center';g.fillStyle='#111820';g.fillText(p.name.slice(0,16),x+1,y-h*.5-2)
+  g.fillStyle='#e2f1d9';g.fillText(p.name.slice(0,16),x,y-h*.5-3);g.textAlign='start'
  }
  const bubble=window.rpBubbles?.get(p===player?window.vesperHeroName:p.name)
  if(bubble && bubble.until>performance.now()){
   const text=bubble.text;g.font='9px sans-serif';const width=Math.ceil(g.measureText(text).width)+6
-  const bx=Math.max(0,Math.min(320-width,x-width/2)),by=Math.max(1,y-h-19)
+  const bx=Math.max(0,Math.min(320-width,x-width/2)),by=Math.max(1,y-h*.5-19)
   g.fillStyle='#1d2430';g.fillRect(bx,by,width,13);g.fillStyle='#fff2d0';g.fillText(text,bx+3,by+10)
  }
 }
 function move(p,s){let dx=p.tx-p.x,dy=p.ty-p.y,d=Math.hypot(dx,dy);p.walk=d>0.05;if(!p.walk)return;p.dir=Math.abs(dx)>Math.abs(dy)?(dx<0?'left':'right'):(dy<0?'up':'down');let n=Math.min(d,s);p.x+=dx/d*n;p.y+=dy/d*n;p.distance=(p.distance||0)+n;if(d<=s){p.x=p.tx;p.y=p.ty;p.walk=false;p.distance=0}}
-let lastFrame=0;
-window.vesperMap={player,peers:new Map(),online:false,restore(x,y){Object.assign(player,{x,y,tx:x,ty:y});target=-1}};
-function frame(t){let dt=lastFrame?Math.min(2,(t-lastFrame)/16.667):1;lastFrame=t;if(!document.documentElement.hasAttribute('data-entry')&&mode==='town'){rebuild();g.imageSmoothingEnabled=false;g.drawImage(bg,0,0);updateMini();for(let p of people){if(Math.hypot(p.tx-p.x,p.ty-p.y)<1&&Math.random()<.018){p.tx=90+Math.random()*140;p.ty=92+Math.random()*32}move(p,.25*dt)}move(player,.85*dt);for(let p of [...(vesperMap.online?vesperMap.peers.values():people),player].sort((a,b)=>a.y-b.y))sprite(p,p===player?Number($('avatarChoice').value):p.i,t);if(target>=0&&Math.hypot(player.tx-player.x,player.ty-player.y)<1){let i=target;target=-1;act(i)}}requestAnimationFrame(frame)}
+function frame(t){
+ const dt=lastFrame?Math.min(2,(t-lastFrame)/16.667):1;lastFrame=t;
+ if(!document.documentElement.hasAttribute('data-entry')&&mode==='town'){
+  rebuild();g.imageSmoothingEnabled=false;g.drawImage(bg,0,0);
+  if(route.length){const dest=center(route[0]);player.tx=dest.x;player.ty=dest.y;move(player,.82*dt);if(!player.walk)route.shift()}
+  if(intent&&!route.length){intent=false;if(near(cell(player.x,player.y),object().cell)===1)useProp()}
+  const o=center(object().cell);g.fillStyle='#362d32';g.fillRect(o.x-3,o.y-16,7,7);g.fillStyle='#ffe39c';g.fillRect(o.x,o.y-15+(Math.floor(t/500)%2),1,3);
+  for(const p of [...vesperMap.peers.values(),player].sort((a,b)=>a.y-b.y)){if(p===player||walk(cell(p.x,p.y)))sprite(p,p===player?Number($('avatarChoice').value):p.i,t)}
+  updateMini()
+ }
+ requestAnimationFrame(frame)
+}
+window.vesperMap={player,peers:new Map(),online:false,restore};
+restore(168,160);
 const mini=document.createElement('section');mini.id='worldMini';mini.innerHTML='<button id="miniToggle" aria-expanded="true">◆ 지도 ▾</button><div id="miniBody"><canvas id="miniCanvas" width="160" height="100"></canvas><small>● 내 위치 · 지역 이동</small><div id="miniLinks"></div></div>';document.querySelector('.stage').append(mini);const mc=mini.querySelector('canvas').getContext('2d');let miniPlace=-1;function updateMini(){if(miniPlace!==place){miniPlace=place;mini.querySelector('#miniLinks').innerHTML=townPlaces.map((a,i)=>`<button data-zone="${i}" ${i===place?'aria-current="location"':''}>${a[0]}</button>`).join('');}if(mini.querySelector('#miniBody').hidden)return;mc.imageSmoothingEnabled=false;mc.drawImage(bg,0,0,160,100);mc.fillStyle='#fff';mc.fillRect(player.x/2-2,player.y/2-2,5,5);mc.fillStyle='#c54d67';mc.fillRect(player.x/2-1,player.y/2-1,3,3)}mini.querySelector('#miniBody').hidden=true;
 mini.querySelector('#miniToggle').textContent='◆ 지역 지도 ▸';
 mini.querySelector('#miniToggle').setAttribute('aria-expanded','false');
-mini.querySelector('#miniToggle').onclick=e=>{let b=mini.querySelector('#miniBody');b.hidden=!b.hidden;e.target.setAttribute('aria-expanded',String(!b.hidden));e.target.textContent=b.hidden?'◆ 지도 ▸':'◆ 지도 ▾'};mini.querySelector('#miniLinks').onclick=e=>{let z=e.target.closest('[data-zone]');if(!z)return;let i=+z.dataset.zone;if(i!==place)act(i)};const prevAct=act;act=function(i){let before=place;prevAct(i);if(mode==='town'&&before!==place){target=-1;player.x=player.tx=160;player.y=player.ty=165;player.walk=false;rebuild();updateMini()}};
-const prior=draw;draw=function(){if(mode==='town'){g.drawImage(bg,0,0)}else prior()};c.addEventListener('pointerdown',e=>{if(mode!=='town')return;let q=c.getBoundingClientRect(),x=(e.clientX-q.left)*W/q.width,y=(e.clientY-q.top)*H/q.height;let i=place===0?spots.findIndex(([a,b])=>Math.hypot(a-x,b-y)<23):-1;target=i;player.tx=i>=0?spots[i][0]:Math.max(20,Math.min(300,x));player.ty=i>=0?spots[i][1]+8:Math.max(22,Math.min(180,y));});window.addEventListener('keydown',e=>{if(document.documentElement.hasAttribute('data-entry')||document.querySelector('dialog[open]')||mode!=='town'||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;let d={ArrowUp:[0,-12],ArrowDown:[0,12],ArrowLeft:[-12,0],ArrowRight:[12,0]}[e.key];if(!d)return;e.preventDefault();target=-1;player.tx=Math.max(20,Math.min(300,player.x+d[0]));player.ty=Math.max(22,Math.min(180,player.y+d[1]))});requestAnimationFrame(frame);
+mini.querySelector('#miniToggle').onclick=e=>{let b=mini.querySelector('#miniBody');b.hidden=!b.hidden;e.target.setAttribute('aria-expanded',String(!b.hidden));e.target.textContent=b.hidden?'◆ 지도 ▸':'◆ 지도 ▾'};mini.querySelector('#miniLinks').onclick=e=>{let z=e.target.closest('[data-zone]');if(!z)return;let i=+z.dataset.zone;if(i!==place)act(i)};const prevAct=act;act=function(i){const before=place;prevAct(i);if(mode==='town'&&before!==place)restore(168,160)};
+const prior=draw;draw=function(){if(mode==='town'){rebuild();g.drawImage(bg,0,0)}else prior()};
+function investigate(){plan(object().cell,true)}
+actions=(function(original){return function(){if(mode!=='town')return original();const t=theme(),btn=document.createElement('button');btn.textContent=t.prop+' · '+t.command;btn.onclick=investigate;$('actions').replaceChildren(btn);$('hint').textContent='길을 눌러 이동 · 방향키로 걷기 · E로 주변 조사';}})(actions);
+actions();
+c.addEventListener('pointerdown',e=>{
+ if(mode!=='town')return;
+ const box=c.getBoundingClientRect(),scale=Math.min(box.width/W,box.height/H);
+ const x=(e.clientX-box.left-(box.width-W*scale)/2)/scale,y=(e.clientY-box.top-(box.height-H*scale)/2)/scale;
+ if(x<0||x>=W||y<8||y>=H)return;
+ const [left,top,right,bottom]=object().box;if(x>=left&&x<=right&&y>=top&&y<=bottom){investigate();return}
+ if(!plan(cell(x,y))){route=[];intent=false;player.walk=false}
+});
+window.addEventListener('keydown',e=>{
+ if(document.documentElement.hasAttribute('data-entry')||document.querySelector('dialog[open]')||!$('overlay').classList.contains('hidden')||mode!=='town'||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+ const k=cell(player.x,player.y);if(e.key.toLowerCase()==='e'&&near(k,object().cell)===1){e.preventDefault();if(!e.repeat)useProp();return}
+ const d={ArrowUp:-20,ArrowDown:20,ArrowLeft:-1,ArrowRight:1}[e.key];if(!d)return;
+ e.preventDefault();if(!route.length)plan(k+d)
+});
+requestAnimationFrame(frame);
+
 })();
-</script><style>body.day:not(.dialog-open) .dialogue{display:none!important}body.day .actions button{background:#edf9fc;color:#285577;border-color:#81b5cc}body.day .stage{background:#c5e8ef}body.day #art{object-fit:contain} </style><script>document.getElementById('art').addEventListener('dblclick',()=>{if(mode==='town')log('마을 안내인','좋은 아침입니다. 황혼의 성문은 북쪽에 있습니다.','NPC')});</script><style>#worldMini{display:none;position:absolute;right:12px;top:36px;z-index:8;width:184px;background:#eaf8ff;border:3px double #39769b;box-shadow:2px 2px #527c95;color:#234e70;padding:4px;font-size:11px}body.day #worldMini{display:block}#worldMini button{color:#234e70;background:#eaf8ff;border:1px solid #79a9c2;padding:4px}#miniToggle{width:100%;text-align:left}#miniCanvas{width:100%;height:auto;image-rendering:pixelated;display:block;margin:4px 0}#miniLinks{display:grid;grid-template-columns:1fr 1fr;gap:2px}#miniLinks [aria-current]{background:#387eaa;color:white}#worldMini:has(#miniBody[hidden]){width:76px}@media(max-width:700px){#worldMini{width:140px;right:6px;top:28px}#miniLinks button{font-size:10px;min-height:30px}} </style>
+</script><style>body.day:not(.dialog-open) .dialogue{display:none!important}body.day .actions button{background:#edf9fc;color:#285577;border-color:#81b5cc}body.day .stage{background:#c5e8ef}body.day #art{object-fit:contain} </style><style>#worldMini{display:none;position:absolute;right:12px;top:36px;z-index:8;width:184px;background:#eaf8ff;border:3px double #39769b;box-shadow:2px 2px #527c95;color:#234e70;padding:4px;font-size:11px}body.day #worldMini{display:block}#worldMini button{color:#234e70;background:#eaf8ff;border:1px solid #79a9c2;padding:4px}#miniToggle{width:100%;text-align:left}#miniCanvas{width:100%;height:auto;image-rendering:pixelated;display:block;margin:4px 0}#miniLinks{display:grid;grid-template-columns:1fr 1fr;gap:2px}#miniLinks [aria-current]{background:#387eaa;color:white}#worldMini:has(#miniBody[hidden]){width:76px}@media(max-width:700px){#worldMini{width:140px;right:6px;top:28px}#miniLinks button{font-size:10px;min-height:30px}} </style>
 <style>
 .mobile-nav:has(button:nth-child(6)){grid-template-columns:repeat(6,minmax(0,1fr))}#onlineMenu{font:inherit;color:inherit;background:transparent;border:1px solid currentColor;cursor:pointer}
 #onlinePanel{color:#edf1ff;background:#252439;border:4px double #b8a7d3;max-width:min(90vw,450px);max-height:82dvh;padding:15px}
@@ -205,7 +288,36 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
 #entryContent form{margin:0}#entryNotice{display:block;color:#f9ba96;margin-top:8px}
 #entryContent .tailor{display:grid;grid-template-columns:80px 1fr;align-items:center;gap:12px}#entryContent canvas{image-rendering:pixelated}
 @media(max-width:620px){.entry-stage{min-height:0;display:block}.entry-plate{height:clamp(130px,29dvh,230px);min-height:0;background-size:cover;background-position:center 43%}.entry-body{padding:16px 22px}.entry-logo{height:40px;margin-bottom:12px}#entryRoot:not([data-page=title]) .entry-plate{height:90px}#entryContent input,#entryContent select{font-size:16px}}
-</style><section id="entryRoot" data-page="title" aria-label="VESPER 타이틀"><div class="entry-stage"><figure class="entry-plate" aria-label="황혼의 성문"></figure><div class="entry-body"><h1 class="entry-logo">VESPER</h1><div id="entryContent"></div><output id="entryNotice" aria-live="polite"></output></div></div></section><dialog id="onlinePanel" aria-label="VESPER 온라인"><button id="onlineClose" style="float:right">닫기</button><h2>VESPER · 온라인</h2><section id="onlineContent"></section><output id="onlineNotice" aria-live="polite"></output></dialog>
+#entryRoot{background-color:#0c111b;background-image:radial-gradient(ellipse at 68% 21%,#34343e 0,transparent 58%),repeating-linear-gradient(135deg,transparent 0 5px,#ad905b0d 5px 6px);padding:clamp(12px,3vw,48px);font-family:Georgia,"AppleMyungjo","Batang",serif}
+.entry-stage{isolation:isolate;position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,46%) 1fr;align-items:center;width:min(1280px,100%);min-height:min(710px,84svh);padding:clamp(32px,5vw,86px);border:1px solid #cbad78;outline:1px solid #6f6456;outline-offset:4px;background:#141724;box-shadow:0 14px 55px #04060a}
+.entry-stage:after{content:"";position:absolute;inset:6px;pointer-events:none;border:1px solid #b5976566;background:linear-gradient(#e0c08a,#e0c08a) left top/28px 2px,linear-gradient(#e0c08a,#e0c08a) left top/2px 28px,linear-gradient(#e0c08a,#e0c08a) right bottom/28px 2px,linear-gradient(#e0c08a,#e0c08a) right bottom/2px 28px;background-repeat:no-repeat}
+.entry-plate{position:absolute;z-index:-2;inset:0 0 0 31%;overflow:hidden;min-height:0;height:auto!important;background:#75635b}
+.entry-plate:before{content:"";position:absolute;inset:-13% -12%;background:var(--gate-art) 54% 48% / cover no-repeat;image-rendering:pixelated;filter:sepia(.78) saturate(1.25);animation:gate-arrival 2s steps(22,end) both}
+.entry-plate:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#141724 0%,#141724d9 13%,#14172450 36%,transparent 59%),linear-gradient(0deg,#141724 0%,#141724aa 8%,transparent 35%),linear-gradient(180deg,#2c183b48,#e2a46a38 55%,#18152666)}
+.entry-dial{position:absolute;width:clamp(190px,27vw,380px);height:auto;top:-14%;left:-7%;opacity:.46;pointer-events:none;image-rendering:pixelated;animation:title-orbit 180s linear infinite}
+.entry-body{grid-column:1;position:relative;padding:22px 0;max-width:425px;width:100%;justify-self:center;align-self:center}
+.entry-logo{width:100%;height:clamp(62px,7.5vw,108px);margin:0;text-align:center}
+.entry-rule{display:flex;align-items:center;justify-content:center;gap:12px;color:#d9b877;letter-spacing:.25em;font-size:13px;margin:4px 0 30px}
+.entry-rule:before,.entry-rule:after{content:"";height:3px;flex:1;border-block:1px solid #ab8b545e}
+#entryRoot #entryContent button{border:1px solid #a28859;background:#141824e8;color:#eee1bd;box-shadow:inset 0 0 0 3px #151822,inset 0 0 0 4px #71624a66;min-height:46px;transition:background-color .16s,color .16s}
+#entryRoot[data-page=title] #entryContent{max-width:288px;margin:auto}
+#entryRoot[data-page=title] #entryContent button:not(.quiet){text-align:left;padding:10px 18px;font-weight:bold;letter-spacing:.12em}
+#entryRoot[data-page=title] #entryContent button:not(.quiet):before{content:"◆";display:inline-block;margin-right:15px;font:12px monospace;color:#d7b77c}
+#entryRoot #entryContent button:focus-visible,#entryRoot #entryContent button:hover{background:#473846;color:#fff1c6;outline:1px solid #e7c790;outline-offset:1px}
+#entryRoot[data-page=title] #entryContent button:first-child:before,#entryRoot[data-page=title] #entryContent button:hover:before{animation:title-cursor 1.3s steps(3,end) infinite}
+#entryRoot #entryContent .quiet{border:0;background:transparent;box-shadow:none;color:#d1c6b2;text-underline-offset:4px}
+#entryContent form,#entryRoot[data-page=creation] #entryContent,#entryRoot[data-page=roster] #entryContent{background:#141724ec;padding:16px 20px;border-left:2px solid #a68b59}
+#entryContent h2{color:#f5ddaa}#entryNotice:empty{display:none}
+.entry-place{position:absolute;right:5%;bottom:6%;color:#f6deb3;text-shadow:1px 2px #100e16;letter-spacing:.18em;font-size:14px;border-bottom:1px solid #bd9b69;padding:7px 0}
+.gate-motes{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:-1}
+.gate-motes i{position:absolute;left:var(--x);bottom:var(--y);width:3px;height:3px;background:#ffd59b;box-shadow:1px 0 #bd925b;animation:gate-drift var(--speed) steps(26,end) var(--delay) infinite;opacity:0}
+#entryContent>*{animation:title-in .3s ease-out both}
+@keyframes gate-arrival{from{transform:scale(1.035);opacity:.55}to{transform:scale(1);opacity:1}}
+@keyframes gate-drift{0%,100%{opacity:0}25%,65%{opacity:.87}95%{transform:translate(13px,-60px)}}
+@keyframes title-orbit{to{transform:rotate(360deg)}}@keyframes title-cursor{50%{transform:translateX(4px)}}@keyframes title-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:680px){#entryRoot{padding:10px}.entry-stage{min-height:calc(100svh - 24px);display:flex;align-items:flex-end;justify-content:center;padding:clamp(20px,6vw,38px);box-sizing:border-box}.entry-plate{inset:0 0 30%;}.entry-plate:after{background:linear-gradient(0deg,#141724 0%,#14172488 20%,transparent 55%),linear-gradient(180deg,#46304436,#d6a16a44)}.entry-body{align-self:flex-end;padding:0 0 6px;max-width:345px}.entry-logo{height:65px;filter:drop-shadow(0 2px 1px #0a0910)}.entry-rule{margin:3px 0 13px}.entry-place{top:16px;right:22px;bottom:auto;font-size:12px}.entry-dial{left:-20%;top:-9%}#entryRoot:not([data-page=title]) .entry-stage{padding-top:70px}#entryRoot:not([data-page=title]) .entry-logo{height:44px}#entryRoot:not([data-page=title]) .entry-body{background:#141724e8;padding:12px}.entry-stage:after{inset:4px}}
+@media(prefers-reduced-motion:reduce){#entryRoot *,#entryRoot :before,#entryRoot :after{animation:none!important;transition:none!important}}
+</style><section id="entryRoot" data-page="title" aria-label="VESPER 타이틀"><div class="entry-stage"><img aria-hidden="true" alt="" class="entry-dial" src="data:image/png;base64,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"><div class="gate-motes" aria-hidden="true"><i style="--x:41%;--y:10%;--speed:4s;--delay:-0.0s"></i><i style="--x:58%;--y:23%;--speed:5s;--delay:-0.8s"></i><i style="--x:75%;--y:36%;--speed:6s;--delay:-1.6s"></i><i style="--x:92%;--y:49%;--speed:7s;--delay:-2.5s"></i><i style="--x:54%;--y:62%;--speed:4s;--delay:-3.3s"></i><i style="--x:71%;--y:14%;--speed:5s;--delay:-4.1s"></i><i style="--x:88%;--y:27%;--speed:6s;--delay:-4.9s"></i><i style="--x:50%;--y:40%;--speed:7s;--delay:-5.7s"></i><i style="--x:67%;--y:53%;--speed:4s;--delay:-6.6s"></i><i style="--x:84%;--y:66%;--speed:5s;--delay:-7.4s"></i><i style="--x:46%;--y:18%;--speed:6s;--delay:-8.2s"></i><i style="--x:63%;--y:31%;--speed:7s;--delay:-9.0s"></i><i style="--x:80%;--y:44%;--speed:4s;--delay:-9.8s"></i><i style="--x:42%;--y:57%;--speed:5s;--delay:-10.7s"></i><i style="--x:59%;--y:70%;--speed:6s;--delay:-11.5s"></i><i style="--x:76%;--y:22%;--speed:7s;--delay:-12.3s"></i><i style="--x:93%;--y:35%;--speed:4s;--delay:-13.1s"></i></div><span class="entry-place">솔리스 · 황혼의 성문</span><figure class="entry-plate" aria-label="황혼의 성문"></figure><div class="entry-body"><h1 class="entry-logo">VESPER</h1><div class="entry-rule" aria-hidden="true">✧</div><div id="entryContent"></div><output id="entryNotice" aria-live="polite"></output></div></div></section><dialog id="onlinePanel" aria-label="VESPER 온라인"><button id="onlineClose" style="float:right">닫기</button><h2>VESPER · 온라인</h2><section id="onlineContent"></section><output id="onlineNotice" aria-live="polite"></output></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js" integrity="sha384-rwykjmWNwVxboyFmvK9OXN0wj9hnMHA2aAHtits54DuACyCq0M2PrSNxhRb+hvXT" crossorigin="anonymous"></script><script>
 (() => {
   const panel = $('onlinePanel'), entry=$('entryRoot')
@@ -226,10 +338,11 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
   }
   async function resume(){
     const all=await rpc('roster')
-    const saved=all.find(c=>c.id===sessionStorage.getItem('vesper.selected'))
-    if(saved || all.length===1)return select((saved||all[0]).id)
     if(!all.length)return characterCreation()
-    return roster(all)
+    if(all.length===1)return select(all[0].id)
+    page('legacy');element('h2','캐릭터 확인 필요')
+    element('p','이 계정에는 기존 캐릭터가 여러 명 있습니다. 유지할 캐릭터를 운영자에게 알려 주세요.')
+    button('로그아웃',logout)
   }
   const menu = document.createElement('button')
   menu.id = 'onlineMenu'
@@ -486,15 +599,6 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
     if(c.dungeon)await save(true)
     panel.close();enterWorld();await connect();if(c.dungeon)view('dungeon')
   }
-  async function roster(loaded) {
-    const ticket=page('roster'),all=Array.isArray(loaded)?loaded:await rpc('roster')
-    if(ticket!==renderVersion)return
-    if(!all.length)return characterCreation()
-    element('h2','캐릭터 선택')
-    for(const c of all)button(c.name+' · '+jobs[c.avatar],()=>select(c.id))
-    button('새 캐릭터 만들기',characterCreation)
-    button('로그아웃',logout)
-  }
   function characterCreation(){
     page('creation');element('h2','캐릭터 생성')
     const name=input('캐릭터 이름 (2~16자)'), avatar=element('select','')
@@ -507,7 +611,7 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
       const id=await rpc('make',{p_name:n,p_avatar:+avatar.value,p_skin:a.skin,p_eyes:a.eyes,p_tint:a.tint})
       await select(id)
     })
-    button('돌아가기',entry.hidden?()=>roster():enterTitle)
+    button('돌아가기',enterTitle)
   }
   async function logout() {
     await pending;await save(true)
@@ -555,7 +659,7 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
         if(method==='signUp' && error?.code==='unexpected_failure')throw Error('가입에 실패했습니다. 초대코드를 확인하세요.')
         if(error)throw error
         if(!data.session){notice.textContent='가입 세션을 열 수 없습니다. 운영자에게 인증 설정을 확인해 주세요.';return}
-        user=data.user;status();if(registering)characterCreation();else await resume()
+        user=data.user;status();await resume()
       }catch(e){report(e)}
       finally{back.disabled=submit.disabled=false}
     }
@@ -589,7 +693,7 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
     page('account');element('h3',hero.name)
     element('p','경험치 '+hero.xp+' · 인벤토리 · 수문장의 인장 '+(hero.inventory.seal||0)+'개')
     button('RP 수첩 · 외형',()=>roleCard());button('옷장 · 상점 · 거래소',()=>wardrobe())
-    button('친구 및 파티',social);button('공략 기록',records);button('캐릭터 선택',roster);button('로그아웃',logout)
+    button('친구 및 파티',social);button('공략 기록',records);button('로그아웃',logout)
     element('h3','같은 지역의 모험가')
     for(const p of online.filter(p=>p.zone===zone()&&p.id!==hero.id))button(p.name+' · '+(p.rp||'RP 가능'),()=>roleCard(p.id))
     if(!online.some(p=>p.zone===zone()&&p.id!==hero.id))element('p','현재 이 지역에는 나 혼자 있습니다.')
@@ -601,6 +705,7 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
   shortcuts.append(rpButton,shopButton);document.querySelector('.day-avatar').after(shortcuts)
   rpButton.onclick=()=>{panel.showModal();roleCard().catch(report)}
   shopButton.onclick=()=>{panel.showModal();wardrobe(place===3?'상점':'옷장').catch(report)}
+  window.vesperVisitMarket=()=>{if(hero)shopButton.click()}
   $('onlineClose').onclick=()=>panel.close()
   async function action(type,i) {
     try{display(await rpc('action',{p_id:hero.id,p_revision:hero.revision,p_action:type,p_slot:i}))}
@@ -615,8 +720,8 @@ html[data-entry] body{margin:0;padding:0;min-width:0;display:block;background:#0
     }
     if(mode==='town'){
       if(i===5 && place===5)return view('dungeon')
-      if(place!==i)map.restore(160,165)
-      place=i;townInfo();document.querySelector('.left .label').textContent='전투 동료 · NPC';log('SYSTEM',townPlaces[i][2],i===5?'EVENT':'SCRIPT')
+      if(place!==i){place=i;map.restore(168,160)}
+      townInfo();document.querySelector('.left .label').textContent='전투 동료 · NPC';log('SYSTEM',townPlaces[i][2],i===5?'EVENT':'SCRIPT')
       return serial(async()=>{await save(true);await rooms();if(i===4 && mode==='town' && place===4)await action('rest',0)})
     }
     return serial(async()=>{await action('fight',i);log('SYSTEM',enemy===0?'공략 성공 · GOLD +120 · 인장 획득':hp[0]===0?'전투 불능 · 여관에서 휴식하세요':['기본 공격','강타','치유','방어'][i]+' · 수문장 HP '+enemy,'COMBAT');draw()})
@@ -768,4 +873,28 @@ body.day #worldMini{background:#c8d8c4;border-color:#3b5e5c;color:#172d33}
     paint('list');if(!book.open)book.showModal()
   }
 })()
-</script><style>#onlinePanel .tailor{display:grid;grid-template-columns:80px 1fr;gap:12px;align-items:center;margin:8px 0}.tailor canvas,#onlineContent canvas{image-rendering:pixelated;border:3px double #9f9275}.tailor label,#onlinePanel[data-page=profile] label{display:block}#onlinePanel textarea{display:block;width:95%;font:inherit;background:#171e25;color:#f4e5c8}.clothing{padding:8px 0;border-top:1px solid #756b75}.clothing strong,.clothing small{display:block}.clothing input{max-width:85px}</style>
+</script><style>#onlinePanel .tailor{display:grid;grid-template-columns:80px 1fr;gap:12px;align-items:center;margin:8px 0}.tailor canvas,#onlineContent canvas{image-rendering:pixelated;border:3px double #9f9275}.tailor label,#onlinePanel[data-page=profile] label{display:block}#onlinePanel textarea{display:block;width:95%;font:inherit;background:#171e25;color:#f4e5c8}.clothing{padding:8px 0;border-top:1px solid #756b75}.clothing strong,.clothing small{display:block}.clothing input{max-width:85px}</style><style>body.day{background:#141b20;color:#eee2c4}
+body.day header,body.day footer,body.day .panel,body.day .stage{border:1px solid #776c57;border-image:none;box-shadow:none}
+body.day header,body.day footer,body.day .panel,body.day .chat,body.day .mobile-tools,body.day .mobile-nav{background:#20292b;color:#f1e4c4}
+body.day .panel{background:#20292b;color:#e4ddcb}
+body.day .label,body.day .turns{background:#293436;color:#e7d5aa;border-bottom:1px solid #746a54;padding:9px 12px}
+body.day .pixel-label,body.day .pixel-title{filter:none}
+body.day .day-avatar{background:radial-gradient(ellipse at 50% 60%,#404a45,#252f30 72%);color:#f1dfb6;border:1px solid #756d59;padding:12px}
+body.day small,body.day #hint{color:#cdc2a8!important}
+body.day .map,body.day .actions,body.day #worldMini{background:#1e282b;color:#f1dfbe;border-color:#88785d}
+body.day header button,body.day button,body.day .map button,body.day .actions button,body.day #worldMini button,body.day input,body.day select{background:#2b3737;color:#e7dfcb;border:1px solid #746c59;border-radius:0;box-shadow:none}
+body.day button:is(:hover,:focus-visible),body.day button.active{background:#535248;color:#fff1bf}
+body.day .stage{background:#181e22;position:relative}
+body.day .stage:before,body.day .stage:after,body.day .sceneTitle{display:none}
+body.day #art{object-fit:contain;cursor:pointer;width:100%;height:100%;display:block}
+body.day .actions{display:flex;padding:8px 12px;gap:6px}
+body.day .actions button{flex:0 1 auto;min-height:36px;padding:6px 14px;color:#ffe4ad}
+body.day .entry{color:#e4dcca;border-color:#48514d}body.day .entry b{color:#dcb780}
+body.day .right>.map,body.day .right>.label:first-child{display:none}
+body.day .right.show-map>.map,body.day .right.show-map>.label:first-child{display:block}
+body.day .map button{margin:3px}
+body.day #worldMini{top:8px;right:8px}
+body.day .center>#turn{display:none}
+@media(min-width:901px){body.day main{grid-template-columns:minmax(145px,16%) minmax(0,1fr) minmax(220px,23%);gap:8px;padding:8px}body.day .day-avatar canvas{max-width:110px}body.day .stage{flex:1;min-height:200px}body.day .right .log{flex:1}}
+@media(max-width:900px){body.day .stage{height:auto;aspect-ratio:8/5;min-height:0}body.day .actions{order:3}body.day .day-avatar canvas{max-width:56px}body.day .day-avatar{padding:4px 10px}body.day .actions button{flex:1}}
+</style>
