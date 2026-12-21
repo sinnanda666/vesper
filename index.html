@@ -512,7 +512,13 @@ let gatherIntent=null;
 const resources={아우렐리아:['태양꽃','샘물'],리네아:['밀','사과'],실바니아:['은잎 약초','숲버섯'],마레아:['바다소금','해초'],페룸:['철광석','석탄'],솔라리스:['성향초','맑은 샘물'],벨로아:['향꽃','꽃꿀'],로젠하임:['장미','로즈힙']};
 const bagKey=()=> 'vesper.gather.preview.'+(window.vesperHeroName||'guest');
 function bag(){try{return JSON.parse(localStorage.getItem(bagKey()))||{items:{},cool:{}}}catch{return {items:{},cool:{}}}}
-function nodes(){const field=fieldNode();if(field)return (field.items||[]).map((name,i)=>({name,k:[185,194][i],id:special+':'+i}));if(special==='ride'||(!special&&place!==0))return [];return (resources[city()]||[]).map((name,i)=>({name,k:[186,193][i],id:city()+':'+i}))}
+function fishingSpot(){
+ if(fishLocation()<0||lesson)return null
+ const k=[212,207,211,208].find(k=>!links().some(a=>near(k,a.k)<=1))
+ return k?{k,id:'pond',name:'낚시터'}:null
+}
+function nodes(){const all=normalNodes(),spot=fishingSpot();return spot?[...all,spot]:all}
+function normalNodes(){const field=fieldNode();if(field)return (field.items||[]).map((name,i)=>({name,k:[185,194][i],id:special+':'+i}));if(special==='ride'||(!special&&place!==0))return [];return (resources[city()]||[]).map((name,i)=>({name,k:[186,193][i],id:city()+':'+i}))}
 const materials=roadGraph.cities.flatMap(n=>resources[n])
 const recipes=roadGraph.cities.map((_,i)=>roadGraph.nodes['w'+i].recipe).concat([['밀','숲버섯','버섯 수프'],['은잎 약초','샘물','월광 정수'],['철광석','바다소금','담금질 강철']])
 const namesLife=materials.concat(recipes.map(r=>r[2]))
@@ -527,18 +533,278 @@ function lifeButton(p,label,fn,disabled=false){
 }
 function lifeLog(t){log('SYSTEM',t,'NPC')}
 function stock(i){return life?.bag[i]||0}
-function lifeIcon(p,i){
- const c=leaf(p,'canvas');c.width=c.height=16;c.setAttribute('aria-hidden','true')
- const g=c.getContext('2d')
- const patterns=[
- ['    g','   ggg','  ggygg','  gyyygg',' gyywhyg','  gyyyg','    s  ss',' ss s ss','  ssss','    s'],
- ['    dd','   dhhd','   dhhd','   d  d','  d    d',' dggggggd',' dgwwhhgd',' dgwghhgd',' dggyyygd','  ddddd d'],
- ['      ddd','   dddhhgd',' ddhhgggggd','dggggggggyd',' dgggyyyyd','  dyyyddd','   ddd'],
- ['      h','   h h','  h   h',' ddddddddd','  ghhhhhg','  gyyyggg','   gyygg','   ddddd']
- ]
- const kind=i<16?([4,5,8].includes(i)?2:[1,7,13].includes(i)?1:0):trades[i-16]==='제련'?2:trades[i-16]==='요리'?3:1
- const pal={d:'#38213f',s:'#63844b',w:'#fffce0',h:'#ffdc91',g:['#d47742','#68b7bb','#dbad54','#be554d','#9e91af','#52485b','#68a65c','#76a5c8'][i%8],y:'#8d4740'}
- patterns[kind].forEach((row,y)=>[...row].forEach((v,x)=>{if(pal[v]){g.fillStyle=pal[v];g.fillRect(3+x,y+3,1,1)}}))
+const waters=['왕궁의 연못','황금 들녘 냇가','철빛 채석호','순례자의 샘','등불 만','버드나무 여울','꿀벌 개울','장미 정원 호수']
+const fishNames=['햇살붕어','유리잉어','왕관금어','보리피라미','옥수수송어','황금수염메기','철비늘망둑','석탄장어','흑요갑철어','별빛빙어','순백산천어','성광은어','등불멸치','청옥고등어','산호돔','버들송사리','이끼농어','비취연어','꿀빛납자루','꽃지느러미','오팔나비어','장미황어','홍옥비단잉어','진홍월어']
+const dishes=['숯불 생선구이','은비늘 수프','별빛 생선 정찬']
+const grade=['일반','귀한','희귀']
+const tones=['#fac459','#b6d655','#839dbc','#cdbaff','#54c9e8','#51cd99','#ffab72','#f37894']
+const fishPrice=i=>i>=51?[7,13,26][i-51]:[5,10,22][(i-27)%3]
+const bounty=i=>[24,34,55][(i-27)%3]
+const patterns={
+ leaf:['     ggg','   gygg','  ghggg','  gggs','  sg',' s'],
+ fruit:['    sgg','   s',' gggggg','ghhggggg','ghgggggg','gggggggg',' sggggs','  ssss'],
+ bloom:['   gg',' gghggg',' ghyhhg','ggyhhygg',' gyyggg','   ss  g',' g ss gg','  ssss','   ss'],
+ vial:['  yyyy','  shhs','  shhs','  s  s',' s hh s','shgggggs','shgggggs','sggggygs',' ssssss'],
+ ore:['   ssss','  shhggs',' shgggggs','shgggyygs','sgggyyygs',' sgggyys','  sssss'],
+ meal:['   h h','  h h','   h','  ggggg',' gyyhhgg','hhhhhhhhh',' sgggggs','  sgggs','  sssss'],
+ bag:[' gghgg','  sss',' yyyyy',' sgggs','shggggs','sggyggs','sgggggs',' sssss'],
+ sword:['       h','      hh','     hhg','    hhg','s  hhg',' shhg',' yyg',' y sy','s   y'],
+ coat:[' gg  gg','gygssgyg','gggygggg','gggygggg',' ggyggg','  gygs','  gygs',' ggyggg'],
+ charm:[' s    s','  s  s','  yyyy',' yghggy','yghggggy',' yggggy','  yyyy','   yy']
+}
+function pixelItem(c,i,kind){
+ const x=c.getContext('2d'),ink='#191630',tint=tones[(i*5+3)%8]
+ const r=(a,b,w,h,k)=>{x.fillStyle=k;x.fillRect(a,b,w,h)}
+ if(i>=27&&i<51&&!kind){
+  const n=i-27,t=n%3,main=tones[Math.floor(n/3)],h=[2,3,4][t]
+  for(let k=-h;k<=h;k++){
+   const edge=Math.floor(k*k/(h+1)),w=11-edge*2
+   r(2+edge,8+k,w,1,k===h?'#514869':k>0?'#ffe8b6':k===-h?'#edfaff':main)
+   r(15-Math.abs(k),8+k,1+Math.abs(k),1,k<0?main:'#dd9168')
+  }
+  r(3,7,2,2,ink);r(3,7,1,1,'white');r(2,9,2,1,ink);r(6,9,2,2,main)
+  for(let j=0;j<3;j++)r(7+j*2,6+(n+j)%3,1,2,t===2?'#ffeb78':ink)
+  if(t)for(let j=0;j<4;j++)r(6+j,7-h-j%2,1,2,main)
+  if(t===2){r(1,2,5,1,'#ffef98');r(3,0,1,5,'#ffef98')}
+  return
+ }
+ const shape=kind||(['bloom','vial','leaf','fruit','ore','ore','leaf','vial','ore','leaf','leaf','fruit','bloom','vial','bloom','fruit','meal','meal','ore','vial','meal','bag','vial','charm','meal','vial','ore'][i]||'meal')
+ const colors={y:'#efab54',s:'#664066',g:tint,h:'#ffefbf'}
+ patterns[shape].forEach((line,y)=>[...line].forEach((v,j)=>{if(colors[v])r(j+4,y+4,1,1,colors[v])}))
+}
+let itemTip=null,tipOwner=null
+function hideTip(){itemTip?.remove();itemTip=tipOwner=null}
+document.addEventListener('pointerdown',e=>{if(!tipOwner?.contains(e.target))hideTip()},true)
+document.addEventListener('scroll',hideTip,true)
+document.addEventListener('close',hideTip,true)
+window.addEventListener('resize',hideTip)
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&itemTip){hideTip();e.preventDefault()}},true)
+function itemBadge(p,i,name,desc,qty,kind){
+ const b=leaf(p,'button',null,'itemBadge');b.type='button'
+ const c=leaf(b,'canvas');c.width=c.height=16;c.ariaHidden='true';pixelItem(c,i,kind)
+ if(qty!=null)leaf(b,'sup',qty>999?'999+':String(qty))
+ b.setAttribute('aria-label',name+(qty==null?'':' · '+qty+'개')+' · '+desc)
+ function show(){
+  if(tipOwner===b)return
+  hideTip();tipOwner=b
+  const tip=itemTip=leaf(document.body,'div',null,'itemTip')
+  tip.setAttribute('role','tooltip');tip.setAttribute('popover','manual')
+  leaf(tip,'b',name+(qty==null?'':'　× '+qty));leaf(tip,'div',desc)
+  if(tip.showPopover)tip.showPopover();else (b.closest('dialog')||document.body).append(tip)
+  const box=b.getBoundingClientRect()
+  tip.style.left=Math.max(6,Math.min(innerWidth-tip.offsetWidth-6,box.left-5))+'px'
+  tip.style.top=(box.top>tip.offsetHeight+12?box.top-tip.offsetHeight-7:box.bottom+7)+'px'
+ }
+ b.onpointerenter=e=>{if(e.pointerType==='mouse')show()}
+ b.onpointerleave=e=>{if(e.pointerType==='mouse')hideTip()}
+ b.onclick=e=>{e.stopPropagation();show()}
+ b.onfocus=show;b.onblur=()=>{if(tipOwner===b)hideTip()}
+ return b
+}
+window.itemBadge=itemBadge
+function fishDesc(n){return roadGraph.cities[Math.floor(n/3)]+' · '+grade[n%3]+'\n선술집에서 '+dishes[n%3]+' 요리 또는 납품 · 판매 '+fishPrice(n+27)+' G'}
+function lifeIcon(p,i,desc){
+ const text=i>=27&&i<51?fishDesc(i-27):i>=51?'두 배 채집 '+[3,5,8][i-51]+'회 · 판매 '+fishPrice(i)+' G':i>=16?recipes[i-16].slice(0,2).join(' + ')+'\n'+effects[i-16]:desc+'\n'+roadGraph.nodes['f'+(i>>1)].name+'에서 채집'
+ return itemBadge(p,i,namesLife[i]||fishNames[i-27]||dishes[i-51],text,stock(i))
+}
+window.fishAlbum=(p,data)=>{
+ const count=data.fish_total||[],best=data.fish_best||[]
+ const d=leaf(p,'details',null,'bookTools fishBook')
+ leaf(d,'summary','낚시 도감　'+count.filter(n=>n>0).length+' / 24종　·　'+count.reduce((a,b)=>a+b,0)+'마리')
+ waters.forEach((w,j)=>{
+  leaf(d,'strong',roadGraph.cities[j]+' · '+w)
+  const box=leaf(d,'section')
+  for(let n=j*3;n<j*3+3;n++){
+   const cell=leaf(box,'div'),known=count[n]>0
+   itemBadge(cell,n+27,known?fishNames[n]:'미발견',known?fishDesc(n):w+' · '+grade[n%3],count[n]||0)
+   if(!known)cell.className='unseen'
+   leaf(cell,'b',known?fishNames[n]:'???');leaf(cell,'small',known?'최대 '+best[n]+' cm':grade[n%3])
+  }
+ })
+}
+const pond=leaf(document.body,'dialog',null,'pond')
+pond.setAttribute('aria-label','낚시터')
+const pHead=leaf(pond,'div',null,'pondHead'),pName=leaf(pHead,'b')
+lifeButton(pHead,'나가기',()=>pond.close())
+const water=leaf(pond,'canvas');water.width=320;water.height=170
+const pText=leaf(pond,'div',null,'pondText');pText.setAttribute('role','status')
+const pBar=leaf(pond,'div',null,'pondBar')
+const hookBtn=lifeButton(pBar,'찌 던지기',fishAction)
+const pList=leaf(pond,'section',null,'pondList')
+const pHelp=leaf(pond,'small','찌 끝이 물속에 잠길 때 낚기 버튼을 누르세요.')
+let roundFish=0,waterIndex=0,biteAt=0,castAt=0,phaseFish='idle',backdrop=null
+function fishLocation(){
+ if(roadPending()||special==='ride')return -1
+ if(fieldNode()?.kind==='farm')return +special.slice(-1)
+ if(special==='station'||(!special&&place===0))return roadGraph.cities.indexOf(city())
+ return -1
+}
+function paintLake(j){
+ const cv=document.createElement('canvas');cv.width=320;cv.height=170
+ const ctx=cv.getContext('2d')
+ let seed=j+91
+ const rnd=n=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return Math.floor(seed/4294967296*n)}
+ const r=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x|0,y|0,w,h)}
+ const blue=['#324c72','#395f68','#43445d','#48568e','#28507a','#25565c','#49537e','#534069'][j]
+ const gold=tones[j],night='#1c1937',moon=82+j*21
+ for(let i=0;i<7;i++)r(0,i*10,320,10,['#645583','#866997','#ae7793','#d98a8d','#f1a682','#ffd593','#ffdf9b'][i])
+ for(let i=0;i<95;i++)r(rnd(320),rnd(50),rnd(19)+1,1,rnd(2)?'#ffe2b985':'#773f7540')
+ for(let y=-12;y<=12;y++){const w=Math.floor(Math.sqrt(144-y*y));r(moon-w,33+y,w*2+1,1,'#fff4bd')}
+ for(let z=0;z<3;z++)for(let x=0;x<320;x++){
+  const h=Math.floor(8+6*Math.cos(x/26+j+z)+4*Math.cos(x/12+z)+rnd(3)+(2-z)*7)
+  r(x,68-h,1,h,['#956184','#57486c',blue][z])
+ }
+ for(let i=0;i<60;i++){
+  const x=rnd(320),h=rnd(21)+6
+  if(Math.abs(x-moon)<29)continue
+  for(let y=0;y<h;y++){const w=Math.floor(y/5);r(x-w,68-h+y,w*2+1,1,y%6===5?'#423755':'#322c4d')}
+ }
+ for(let i=0;i<8;i++){
+  const x=(j%2?216:27)+i*9,h=rnd(24)+9
+  r(x,68-h,9,h,'#352647');r(x,68-h,3,h,'#644060')
+  for(let y=0;y<10;y++)r(x+4-y/2,58-h+y,1+y,1,night)
+  for(let y=4;y<h;y+=6)r(x+4,68-h+y,2,3,gold)
+ }
+ r(0,68,320,102,blue)
+ for(let y=69;y<170;y++){
+  const spread=Math.floor((y-68)/3)+7
+  for(let i=0;i<10;i++)r(rnd(320),y,2+rnd(13),1,rnd(2)?'#92cece46':'#21184465')
+  r(moon+rnd(spread*2)-spread,y,rnd(10)+1,1,y%3===0?'#ffe3a2':'#feac8060')
+ }
+ for(const side of [0,1])for(let i=0;i<105;i++){
+  const x=rnd(67),h=rnd(45)+1,y=168-rnd(13),dir=side?-1:1
+  for(let k=0;k<h;k++)r((side?319-x:x)+dir*k*k/190,y-k,2,2,i%4?night:'#394057')
+  if(i%5===0)r((side?319-x:x)+dir*h*h/190,y-h,2,4,gold)
+ }
+ for(let i=0;i<6;i++){r(0,144+i*5,88-i*4,5,night);r(0,144+i*5,86-i*4,4,'#764556');r(0,144+i*5,86-i*4,1,'#e19b6c')}
+ for(const x of [15,70]){r(x,128,8,31,night);r(x+1,129,3,28,'#91585c');r(x,128,8,2,'#efbd80')}
+ return cv
+}
+function pondFrame(t){
+ if(!pond.open)return
+ const ctx=water.getContext('2d');ctx.imageSmoothingEnabled=false;ctx.drawImage(backdrop,0,0)
+ const r=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),w,h)}
+ for(let i=0;i<70;i++)r((i*73+t*.009)%320,70+(i*19)%92,2+i%6,1,'#d4eeee88')
+ const live=phaseFish==='wait',bite=live&&t>=biteAt
+ for(let i=0;i<84;i++){
+  const y=151-i*.98+.004*i*i+(bite?i*.14:0)
+  r(32+i,y,2,i<24?5:3,'#170f26')
+  r(32+i,y,1,1,i%14<3?'#ffcc70':'#b36c46')
+ }
+ r(43,145,8,7,'#43223b');r(44,145,5,5,'#dca361');r(45,146,3,3,'#412245')
+ r(14,99,3,30,'#140e25');r(10,100,12,2,'#191429')
+ r(9,105,14,17,'#231b32');r(11,107,10,12,'#db6842');r(13,108,6,10,'#ffca61');r(14,110,4,6,'#fff4c3')
+ r(8,104,16,2,'#c78047');r(8,120,16,2,'#c78047')
+ for(let i=0;i<14;i++)r(31+(i*37)%260+Math.sin(t/900+i)*3,33+(i*27)%110+Math.cos(t/750+i)*4,1,1,'#ffea9a')
+
+ if(live){
+  const dt=t-castAt
+  if(bite&&t>biteAt+1450){phaseFish='idle';hookBtn.classList.remove('strike');hookBtn.textContent='다시 던지기';pText.textContent='물고기가 미끼를 물고 달아났어요.';queueCast();requestAnimationFrame(pondFrame);return}
+  if(bite&&!hookBtn.classList.contains('strike')){
+   hookBtn.classList.add('strike');hookBtn.textContent='지금 낚기！';pText.textContent='찌가 잠겼다！'
+  }
+  const dip=bite?21:Math.max(0,Math.sin((dt-500)/235))**14*6
+  const x=172+Math.sin(t/520)*(bite?6:2),y=112+Math.sin(t/370)*1.6
+  for(let k=0;k<2;k++){
+   const w=6+((dt/43+k*12)%(bite?30:19))
+   for(let i=0;i<70;i++)if(i%9)r(x+w*Math.cos(i*.09),y+w*.24*Math.sin(i*.09),2,1,bite?'#fff6c1':'#a2d7e2')
+  }
+  for(let k=0;k<105;k++)r(115+(x-115)*k/105,(97+(bite?12:0))*(1-k/105)+y*k/105+5*Math.sin(k/105*Math.PI),1,1,'#ffefbca0')
+  r(x-2,y-19+dip,5,Math.max(0,21-dip),'#211b32')
+  r(x-1,y-18+dip,3,Math.max(0,18-dip),'#fff0c1')
+  if(!bite){r(x-1,y-18+dip,3,7,'#ff5132');r(x-3,y-6+dip,7,4,'#e83a29')}
+  else{
+   r(x-2,y-27,5,12,'#ffed7f');r(x-2,y-12,5,4,'#ffed7f')
+   for(let j=0;j<18;j++)r(x+Math.sin(j*14)*18,y-(j*7+dt/34)%17,2,2,'#ffffff')
+   r(0,167,320*(1-(t-biteAt)/1450),3,'#ffda75')
+  }
+ }
+ requestAnimationFrame(pondFrame)
+}
+function openPond(){
+ const j=fishLocation();if(j<0||pond.open)return
+ restore(player.x,player.y);waterIndex=j;roundFish++;phaseFish='idle';backdrop=paintLake(j)
+ pName.textContent=roadGraph.cities[j]+'　·　'+waters[j]
+ pText.textContent=window.lifeRPC?'물살이 잔잔합니다. 찌를 던져 보세요.':'연습 낚시 · 로그인하면 어획물이 저장됩니다.'
+ pList.replaceChildren()
+ for(let n=j*3;n<j*3+3;n++){
+  const row=leaf(pList,'div');itemBadge(row,27+n,fishNames[n],fishDesc(n),stock(27+n));leaf(row,'span',fishNames[n])
+ }
+ hookBtn.textContent='찌 던지기';hookBtn.disabled=false;hookBtn.classList.remove('strike')
+ pond.showModal();window.dockHall(dock);viewportPond();hookBtn.focus();requestAnimationFrame(pondFrame)
+}
+pond.onclose=()=>{clearTimeout(castTimer);window.dockHall(null);roundFish++;phaseFish='idle'}
+const fishView=leaf(pond,'section',null,'fishView')
+fishView.append(water,pText,pBar,pList,pHelp)
+const dock=leaf(pond,'aside',null,'pondTalk')
+dock.setAttribute('aria-label','낚시 중 대화')
+const toggleTalk=lifeButton(pHead,'대화 접기',()=>{
+ dock.hidden=!dock.hidden
+ toggleTalk.textContent=dock.hidden?'대화 열기':'대화 접기'
+ toggleTalk.setAttribute('aria-expanded',String(!dock.hidden))
+ if(!dock.hidden)$('hallFeed').scrollTop=$('hallFeed').scrollHeight
+})
+pHead.insertBefore(toggleTalk,pHead.lastElementChild.previousElementSibling)
+toggleTalk.setAttribute('aria-expanded','true')
+const repeatLabel=leaf(pBar,'label'),repeatCast=leaf(repeatLabel,'input')
+repeatCast.type='checkbox';repeatLabel.append('자동 투척')
+let castTimer
+function queueCast(){
+ clearTimeout(castTimer)
+ if(!repeatCast.checked)return
+ castTimer=setTimeout(()=>{
+  if(pond.open&&repeatCast.checked&&!document.hidden&&phaseFish==='idle'&&!document.querySelector('dialog[open]:not(.pond)'))fishAction()
+ },3200)
+}
+const viewportPond=()=>{
+ const v=window.visualViewport
+ if(!pond.open)return
+ pond.style.setProperty('--fvh',(v?.height||innerHeight)+'px')
+ pond.classList.toggle('typing',(v?.height||innerHeight)<600)
+ if(innerWidth<=790)pond.style.top=Math.round((v?.offsetTop||0)+(v?.height||innerHeight)/2)+'px'
+ else pond.style.top=''
+}
+window.visualViewport?.addEventListener('resize',viewportPond)
+window.visualViewport?.addEventListener('scroll',viewportPond)
+window.addEventListener('resize',viewportPond)
+hookBtn.addEventListener('pointerdown',e=>{
+ if(document.activeElement===$('msg'))e.preventDefault()
+})
+hookBtn.addEventListener('mousedown',e=>{
+ if(document.activeElement===$('msg'))e.preventDefault()
+})
+pHelp.textContent='찌 끝이 물속에 잠길 때 낚기 버튼을 누르세요.'
+repeatLabel.title='입질을 놓치거나 잡은 뒤 3초 후 다시 던집니다. 낚아채기는 직접 해 주세요.'
+async function fishAction(timeout=false){
+ if(!pond.open||hookBtn.disabled)return
+ clearTimeout(castTimer)
+ const cast=phaseFish==='idle',n=roundFish,at=performance.now(),j=waterIndex
+ if(lifeBusy){pText.textContent='주머니를 확인 중입니다. 잠시 후 다시 시도하세요.';return}
+ const early=!cast&&at<biteAt
+ phaseFish='pending';hookBtn.disabled=true;hookBtn.classList.remove('strike')
+ pText.textContent=cast?'찌를 던지는 중…':'줄을 감는 중…'
+ try{
+  let result
+  if(window.lifeRPC){
+   if(!life)await transact()
+   if(!life||life.bag.length<54)throw Error('서버에 fishing.sql을 먼저 적용하세요.')
+   if(n!==roundFish)return
+   if(!cast&&at>biteAt+1450){pText.textContent='입질이 지나갔습니다.';queueCast();return}
+   result=await transact(cast?'cast':'hook',j)
+   if(!result)throw Error(lifeMessage||'다시 시도하세요.')
+  }else result={bite_ms:3000+Math.random()*3000,caught:early||timeout===true?null:j*3+Math.floor(Math.random()*3),cm:10+Math.floor(Math.random()*40),result:early?'너무 빨랐어요.':'물고기가 달아났어요.'}
+  if(n!==roundFish)return
+  if(cast){
+   castAt=performance.now();biteAt=castAt+Math.max(50,result.bite_ms-Math.min(500,(castAt-at)*.5))
+   phaseFish='wait';pText.textContent='찌 끝을 지켜보세요…';hookBtn.textContent='낚기';return
+  }
+  if(result.caught!=null){
+   pText.textContent=fishNames[result.caught]+' · '+result.cm+' cm　'+(window.lifeRPC?'주머니에 담았습니다.':'연습 성공！')
+   const slot=pList.children[result.caught%3];slot.replaceChildren();itemBadge(slot,27+result.caught,fishNames[result.caught],fishDesc(result.caught),stock(27+result.caught));leaf(slot,'span',fishNames[result.caught])
+  }else pText.textContent=result.result
+  queueCast()
+ }catch(e){if(n===roundFish)pText.textContent=e.message}
+ finally{if(n===roundFish){hookBtn.disabled=false;if(phaseFish==='pending'){phaseFish='idle';hookBtn.textContent='다시 던지기'}}}
 }
 async function transact(a='status',i=0){
  if(lifeBusy||!window.lifeRPC)return
@@ -550,11 +816,12 @@ async function transact(a='status',i=0){
   if(epoch!==lifeEpoch)return
   life=data;offset=Date.now()-data.now;gatherVisualUntil=0
   if(a!=='status'){
-   const name=a==='craft'?recipes[i][2]:a==='eat'?'버섯 수프':['accept','deliver'].includes(a)?recipes[i][2]:namesLife[i]
+   const name=a==='hook'&&data.caught!=null?fishNames[data.caught]+' '+data.cm+' cm':a==='cast'||a==='hook'?'낚시':a==='fish_accept'?'선술집':a==='fillet'?dishes[(i-27)%3]:i>=27?fishNames[i-27]||dishes[i-51]:a==='craft'?recipes[i][2]:a==='eat'?'버섯 수프':['accept','deliver'].includes(a)?recipes[i][2]:namesLife[i]
    lifeMessage=name+' · '+data.result
-   lifeLog(lifeMessage)
+   if(a!=='cast')lifeLog(lifeMessage)
    if(a==='gather')window.vesperBetaHarvest?.(name,roadGraph.cities[i>>1]||where)
   }
+  return data
  }catch(e){
   if(epoch!==lifeEpoch)return
   lifeMessage=e.code==='PGRST202'?'서버에 life.sql 적용이 필요합니다.':e.message
@@ -566,7 +833,7 @@ async function transact(a='status',i=0){
 }
 window.lifeReset=id=>{
  if(id&&id===lifeActor)return
- lifeActor=id;lifeEpoch++;life=null;lifeBusy=false;gatherVisualUntil=0;shelf.close()
+ if(pond.open)pond.close();lifeActor=id;lifeEpoch++;life=null;lifeBusy=false;gatherVisualUntil=0;shelf.close()
  if(id)transact()
 }
 function openLife(placeKey,tab){
@@ -588,11 +855,11 @@ function showDesk(keep=false){
  const nav=leaf(shelf,'nav')
  const tabs={bag:'주머니',craft:'제작',daily:'납품 의뢰'}
  if(market)Object.assign(tabs,{buy:'재료 구매',sell:'판매'})
- if(pub)tabs.food='식사'
+ if(pub){tabs.food='식사';tabs.fish='생선 의뢰'}
  for(const [k,v] of Object.entries(tabs))lifeButton(nav,v,()=>{lifeTab=k;lifeMessage='';showDesk()}).setAttribute('aria-pressed',k===lifeTab)
  const main=leaf(shelf,'article')
  function row(i,title,desc,label,action,locked=false){
-  const r=leaf(main,'div',null,'lifeRow');lifeIcon(r,i)
+  const r=leaf(main,'div',null,'lifeRow');lifeIcon(r,i,desc)
   const t=leaf(r,'div');leaf(t,'b',title);leaf(t,'small',desc)
   if(label)lifeButton(r,label,action,locked)
  }
@@ -601,6 +868,9 @@ function showDesk(keep=false){
  if(lifeTab==='bag'||lifeTab==='sell'){
   const sell=lifeTab==='sell'
   if(!life.bag.some(Boolean))note('광장이나 정류장에서 반짝이는 채집물을 누르세요. 가까이에서 E로도 채집할 수 있습니다.')
+  const extra=[...fishNames,...dishes].map((_,i)=>i+27).filter(stock)
+  if(extra.length)title('어획물과 생선 요리')
+  for(const i of extra)row(i,fishNames[i-27]||dishes[i-51],i<51?fishDesc(i-27):'채집 2배 · '+[3,5,8][i-51]+'회',sell?fishPrice(i)+' G 판매':i>=51?'사용':pub?'요리':'',()=>transact(sell?'sell':i>=51?'use':'fillet',i))
   for(const part of [1,0]){
    const ids=namesLife.map((_,i)=>i).filter(i=>stock(i)&&Number(i>=16)===part)
    if(ids.length)title(part?'완성품':'재료')
@@ -615,12 +885,27 @@ function showDesk(keep=false){
  }else if(lifeTab==='buy'){
   note('재료는 한 번에 1개씩 거래합니다. 판매가는 재료 3 G, 완성품 11 G입니다.')
   materials.forEach((m,i)=>row(i,m+' × '+stock(i),roadGraph.cities[i>>1]+' · '+roadGraph.nodes['f'+(i>>1)].name,'8 G 구매',()=>transact('buy',i),life.gold<8))
+ }else if(lifeTab==='fish'){
+  title('브루노의 오늘의 어획물')
+  const paid=life.fish_paid===life.today,taken=life.fish_order===life.today
+  note('생선 한 마리 · 일반 24 G / 귀한 34 G / 희귀 55 G + 생활 인장 1개. 지역 납품과 별개로 서울 자정에 갱신됩니다.')
+  if(paid)note('오늘의 생선을 납품했습니다.')
+  else if(!taken)lifeButton(main,'생선 의뢰 수주',()=>transact('fish_accept'))
+  else note('납품할 생선을 선택하세요. 요리한 생선은 받을 수 없습니다.')
+  fishNames.forEach((name,n)=>{if(stock(n+27))row(n+27,name,grade[n%3]+' · '+bounty(n+27)+' G',taken&&!paid?'납품':'',()=>transact('fish_deliver',n+27))})
+  if(!life.bag.slice(27,51).some(Boolean))note('광장이나 현지 정류장, 채집터의 낚시터에서 물고기를 잡으세요.')
  }else if(lifeTab==='food'){
   title('브루노의 오늘 한 끼')
   row(24,'뜨거운 버섯 수프','즉시 식사 · 다음 채집 4회 수량 두 배','10 G 주문',()=>transact('eat'),life.gold<10||life.boost>8)
   note('식사 효과는 최대 12회까지 쌓입니다. 직접 요리하면 주머니에 넣어 가져갈 수 있습니다.')
   lifeButton(main,'주방에서 요리하기',()=>{lifeTab='craft';showDesk()})
  }else if(lifeTab==='craft'){
+  if(pub){
+   title('생선 요리')
+   note('생선 1마리를 조리합니다. 납품할 생선은 남겨 두세요.')
+   fishNames.forEach((name,n)=>{if(stock(n+27))row(27+n,name+' → '+dishes[n%3],'두 배 채집 '+[3,5,8][n%3]+'회','요리',()=>transact('fillet',27+n))})
+   if(!life.bag.slice(27,51).some(Boolean))note('일반 · 숯불 생선구이 / 귀한 · 은비늘 수프 / 희귀 · 별빛 생선 정찬')
+  }
   const can=i=>pub&&trades[i]==='요리'||market&&trades[i]!=='요리'||work&&(i===+lifeAt[1]||i===10&&lifeAt==='w2'||i===9&&lifeAt==='w5')
   const all=recipes.map((_,i)=>i),here=all.filter(can)
   if(!here.length)note('조리대는 선술집에, 연금대와 화로는 시장에 있습니다. 지역 작업장에서도 특산품을 만들 수 있습니다.')
@@ -647,6 +932,7 @@ function showDesk(keep=false){
 }
 
 function harvest(n){if(!nodes().some(a=>a.id===n.id)||near(cell(player.x,player.y),n.k)>1)return;
+ if(n.id==='pond'){openPond();return}
  if(window.lifeRPC){if(!life||lifeBusy){lifeLog('주머니를 확인 중입니다. 잠시 후 다시 시도하세요.');if(!life)transact();return}
  transact('gather',materials.indexOf(n.name));return}
  const v=bag();if((v.cool[n.id]||0)>Date.now()){log('SYSTEM','아직 재생되지 않은 채집물입니다.','NPC');return}v.items[n.name]=(v.items[n.name]||0)+1;v.cool[n.id]=Date.now()+(fieldNode()?45000:300000);try{localStorage.setItem(bagKey(),JSON.stringify(v));window.vesperBetaHarvest?.(n.name,fieldNode()?.kind==='farm'?roadGraph.cities[Number(special.slice(6))]:city());log('SYSTEM',n.name+' 1개 획득 · 로컬 체험','NPC')}catch{log('SYSTEM','채집 기록 저장 실패','NPC')}}
@@ -798,7 +1084,7 @@ window.beginFirstWalk=(step,send)=>{
  lesson={send,distance:player.distance||0,letter:null}
  teach(step-3)
 }
-window.endFirstWalk=()=>{window.startLegacyWalk=null;lesson=null;guide.hidden=true;window.guildStep=null}
+window.endFirstWalk=()=>{window.startLegacyWalk=null;lesson=null;guide.hidden=true;window.guildStep=null;if(mode==='town')actions()}
 function mapRead(){
  const l=lesson
  if(l?.step!==1)return
@@ -862,7 +1148,12 @@ function frame(t){
    const s=crossingInfo();if(s?.terrain===terrainActions[6])drawFootWaves(s,s.from==='r6b')
   }
   const pcell=cell(player.x,player.y),items=nodes(),cool=items.length?gatherVisualCooldown():{};
-  for(const n of items){const a=center(n.k),ready=(cool[n.id]||0)<=Date.now();pixelResource(g,a.x,a.y,n.name,ready);if(near(pcell,n.k)<=1)worldTag(g,a.x,a.y-19,n.name+(ready?' · E':' · 재생 중'))}
+  for(const n of items){const a=center(n.k),ready=(cool[n.id]||0)<=Date.now();if(n.id==='pond'){
+  g.save();g.translate(a.x,a.y)
+  g.fillStyle='#30223b';g.fillRect(-7,-3,15,3);g.fillRect(-5,-12,4,11)
+  for(let i=0;i<11;i++){g.fillStyle='#512638';g.fillRect(-6+i,-6-i,3,3);g.fillStyle='#ffd97f';g.fillRect(-5+i,-6-i,1,1)}
+  g.fillStyle='#fff4bc';g.fillRect(6,-14,1,10);g.fillStyle='#e14641';g.fillRect(5,-7,3,3);g.restore()
+ }else pixelResource(g,a.x,a.y,n.name,ready);if(near(pcell,n.k)<=1)worldTag(g,a.x,a.y-19,n.name+(ready?' · E':' · 재생 중'))}
   for(const e of links()){const a=center(e.k);pixelSign(g,a.x,a.y,near(pcell,e.k)<=1,e.to);if(!fieldNode()||near(pcell,e.k)<=2)worldTag(g,a.x,a.y-21,e.n+(e.seconds?' · '+terrainAt(roadPoint(),e.to)[0]+' '+e.seconds+'초':'')+(near(pcell,e.k)<=1?' · E':''))}
   if(special!=='ride'&&!fieldNode()){const o=center(object().cell);pixelNotice(g,o.x,o.y,t);if(near(pcell,object().cell)===1)worldTag(g,o.x,o.y-23,(window.vesperBetaNPCName?.(special==='station'?'마차 정류장':townPlaces[place][0],city())||(special==='station'?'마부':theme().prop))+' · E')}
   const questName=special==='ride'||fieldNode()?'':window.vesperBetaNPCName?.(special==='station'?'마차 정류장':townPlaces[place][0],city());let qnpc=null;if(questName){const pos=center(object().cell),hash=Array.from(questName).reduce((a,v)=>a+v.charCodeAt(0),0);qnpc={...pos,tx:pos.x,ty:pos.y,name:questName,questNPC:true,dir:'down',walk:false,i:hash%4,look:{tint:hash%5,skin:hash%6,eyes:hash%4}}}for(const p of [...vesperMap.peers.values(),...(qnpc?[qnpc]:[]),player].sort((a,b)=>a.y-b.y)){if(p===player||p.questNPC||((!p.worldPoint||p.worldPoint===(window.vesperRoadRoom()||[place,city(),special||String(place)].join('/')))&&walk(cell(p.x,p.y))))sprite(p,p===player?(window.vesperAvatar ?? 3):p.i,t)}
@@ -879,6 +1170,16 @@ actions=(function(original){return function(){if(mode!=='town')return original()
  const icon=document.createElement('canvas'),im=mapBitmaps[place],box=object().box;icon.width=24;icon.height=20;icon.ariaHidden='true';
  const render=()=>{const ctx=icon.getContext('2d');ctx.imageSmoothingEnabled=false;pixelSign(ctx,12,18,true,place)};
  if(im.complete&&im.naturalWidth)render();else im.addEventListener('load',render,{once:true});btn.prepend(icon);$('actions').replaceChildren(btn);$('hint').textContent='길을 눌러 이동 · 방향키로 걷기 · E로 주변 조사';}})(actions);
+const oldFacilities=actions
+actions=function(...v){
+ oldFacilities(...v)
+ if(mode!=='town'||!fishingSpot())return
+ const start=lifeButton($('actions'),'낚시터',()=>{
+  const spot=fishingSpot()
+  if(spot&&plan(spot.k)){exitIntent=null;intent=false;gatherIntent=spot}
+ })
+ start.title=waters[fishLocation()]
+}
 actions();
 c.addEventListener('pointerdown',e=>{
  if(mode!=='town'||roadBusy||roadPending())return;
@@ -1247,6 +1548,12 @@ html[data-entry] body.day,html[data-entry] body{padding-bottom:0!important}
      crest.setAttribute('aria-label',badgeNames[Math.floor(styleCode/12)]+' 인장')
     }
     paintBook()
+    if(own)window.fishAlbum(content,cover)
+    else{
+      const album=await rpc('life',{p_id:id,p_action:'album'}).catch(()=>null)
+      if(ticket!==renderVersion)return
+      if(album)window.fishAlbum(content,album)
+    }
     if(own){
      const decoration=element('details','');decoration.className='bookTools'
      element('summary','수첩 꾸미기　·　표지 / 속지 / 인장',decoration)
@@ -1319,6 +1626,7 @@ html[data-entry] body.day,html[data-entry] body{padding-bottom:0!important}
       if(!data.offers.length)element('p','등록된 매물이 없습니다. 옷장에서 판매할 의상을 등록하세요.')
       for(const o of data.offers){
         const row=element('div','',shelves);row.className='clothing'
+        window.itemBadge(row,3,data.items.find(i=>i.sku===o.sku)?.title||'의상','거래소 · '+o.price+' G',1,'coat')
         element('strong',data.items.find(i=>i.sku===o.sku).title+' · '+o.price+' G',row)
         element('small','판매자 '+o.name,row);button(o.mine?'판매 취소':'구매',()=>trade(o.mine?'cancel':'purchase','',0,o.id),row)
       }
@@ -1328,6 +1636,7 @@ html[data-entry] body.day,html[data-entry] body{padding-bottom:0!important}
       for(const item of items){
         const row=element('div','',shelves);row.className='clothing'
         const qty=hero.inventory[item.sku]||0,on=hero.worn[item.slot]===item.sku
+        window.itemBadge(row,3,item.title,'의상 · '+item.slot+' · '+item.price+' G',qty,'coat')
         element('strong',item.title+' · '+(tab==='상점'?item.price+' G':qty+'개'+(on?' · 장착 중':'')),row)
         button('미리 입기',()=>Dolls.preview(preview,{...hero,worn:{...hero.worn,[item.slot]:item.sku}}),row)
         if(tab==='상점'){button('구입',()=>trade('buy',item.sku),row);continue}
@@ -1780,6 +2089,21 @@ function characterCreation(){
    }catch(err){if(k===key())hallNote.textContent=err.message||'전송 실패'}finally{sending=false;chatForm.querySelector('button').disabled=!allowed()}
   }
   function resetHall(){drafts.clear();localRooms.clear();$('msg').value='';choose('map')}
+  let dockMarks=[]
+  window.dockHall=host=>{
+    const top=feed.scrollTop,bottom=feed.scrollHeight-feed.clientHeight-top<48
+    if(host){
+      if(dockMarks.length)return
+      for(const node of [hallTabs,recordHeading,hallTools,feed,hallNote,record,chatForm]){
+        const marker=document.createComment('hall')
+        node.before(marker);dockMarks.push([node,marker]);host.append(node)
+      }
+    }else{
+      for(const [node,marker] of dockMarks)marker.replaceWith(node)
+      dockMarks=[]
+    }
+    feed.scrollTop=bottom?feed.scrollHeight:top
+  }
   chatForm.onsubmit=sendHall;choose('map');
   setInterval(()=>{if(!document.hidden&&!sending)syncHall()},3500);
 
@@ -2255,9 +2579,9 @@ body.day .left>.label,body.day .right>.label{box-shadow:inset 0 1px #ffe886}
    <section data-guide-content="start" hidden><h3>II. 모험가 등록 및 기본 조작</h3><h4>모험가 등록</h4><p>계정당 하나의 캐릭터를 생성할 수 있다. 생성된 캐릭터는 이름과 외형, 직업 및 고유한 활동 기록을 지닌다.</p><h4>이동</h4><p>WASD 또는 방향키를 사용하여 이동한다. 지면을 클릭할 경우 지정한 위치까지 이동한다.</p><p>모바일 환경에서는 화면에 표시된 방향 버튼을 사용한다.</p><h4>상호작용</h4><p>인물과 사물에 접근한 뒤 E를 누르거나 대상물을 직접 클릭하여 상호작용한다.</p><p>건물과 지역의 출입 역시 상호작용을 통해 이루어진다. 출입구를 지나치는 것만으로는 지역이 전환되지 않는다.</p><h4>시설 이용</h4><p>상점, 정류장, 원정 입구 등의 시설은 해당 장소에 직접 방문하여 이용한다.</p><h4>최초 활동 지역</h4><p>모험가의 최초 활동 지역은 솔리스의 왕도 아우렐리아이다. 중앙 광장을 중심으로 길드, 시장, 선술집, 여관 및 황혼의 성문이 위치한다.</p></section>
    <section data-guide-content="travel" hidden><h3>III. 지도와 여행</h3><h4>지도</h4><p>미니맵을 통해 현재 위치와 주변 지형을 확인할 수 있다.</p><p>확대 및 축소 버튼을 사용하여 열람 범위를 변경한다.</p><ul><li>현재 지역</li><li>도시</li><li>대륙</li><li>세계</li></ul><p>지도는 지리적 정보와 이동 경로를 제공한다. 지도상의 지역을 선택하는 것으로 이동이 이루어지지는 않는다.</p><h4>정기 교통</h4><p>도시 간 이동에는 마차를 비롯한 정기 교통수단을 이용한다.</p><p>정류장에서 목적지에 해당하는 승차권을 예약할 수 있으며, 교통편마다 정해진 출발 시각과 소요 시간이 존재한다.</p><p>이동에 소요되는 시간은 현실의 시간을 기준으로 산정한다. 접속을 종료하더라도 예정된 여정은 계속된다.</p><h4>황혼의 성문</h4><p>솔리스와 베스페르를 잇는 통로이다.</p><p>아우렐리아 중앙 광장 북쪽의 출입구를 통해 성문에 접근할 수 있다. 성문과 상호작용하여 원정지를 확인한다.</p></section>
    <section data-guide-content="profile" hidden><h3>IV. 인물과 교류</h3><h4>모험가의 수첩</h4><p>모험가 개인의 신상과 소개를 기록하는 수첩이다.</p><p>이름, 초상화, 자기소개 및 RP 상태를 등록할 수 있다. 등록된 정보는 다른 모험가가 열람할 수 있다.</p><h4>초상화</h4><p>JPG, PNG, WEBP 형식의 이미지를 등록할 수 있다. 등록된 이미지는 자동으로 크기와 용량을 조정하여 저장한다.</p><p>초상화는 모험가 정보 및 RP 대화에 사용된다.</p><h4>외형</h4><p>외형 꾸미기를 통해 캐릭터의 피부색, 눈동자 및 의상 색상을 변경할 수 있다. 보유한 의상은 옷장에서 관리한다.</p><p>초상화와 캐릭터의 도트 외형은 독립적으로 적용된다.</p><h4>대화</h4><p>대화는 다음 세 가지 형식으로 구분한다.</p><ul><li><strong>RP:</strong> 캐릭터로서의 발화.</li><li><strong>OOC:</strong> 캐릭터의 설정과 무관한 이용자 간의 발화.</li><li><strong>행동:</strong> 캐릭터의 동작이나 상황에 대한 서술.</li></ul><p>다른 캐릭터의 행동과 감정, 과거를 상대의 동의 없이 확정하지 않는 것을 원칙으로 한다.</p><h4>교류</h4><p>친구 및 파티 기능을 통해 다른 모험가와 교류할 수 있다.</p></section>
-   <section data-guide-content="life" hidden><h3>V. 수련과 생활</h3><h4>수련</h4><p>수련은 현실의 집중 시간을 기록하는 기능이다.</p><p>상단의 수련 메뉴에서 1분부터 120분까지 시간을 설정할 수 있으며, 기본 수련 시간은 25분이다.</p><p>수련은 여행 중에도 진행할 수 있다. 완료된 수련 시간은 계정에 누적되며, 도중에 중단된 수련은 완료 기록에 포함되지 않는다.</p><h4>채집</h4><p>각 지역에는 고유한 채집물이 존재한다. 채집물에 접근하여 상호작용하면 재료를 획득할 수 있다.</p><p>채집 가능한 재료는 지역의 기후와 생태에 따라 달라진다. 획득한 재료는 재료 주머니에서 확인할 수 있다.</p><p>채집터는 45초, 광장과 정류장은 5분 뒤 재생된다.</p><h4>생활과 납품</h4><p>선술집에서 요리하고 시장에서 연금술과 제련을 이용한다. 지역 작업장에서는 특산품을 가공할 수 있다. 주머니에서 음식을 사용하면 채집량이 두 배가 되고 가공품은 전투 도구로 바꿀 수 있다.</p><p>현지 정류장이나 작업장에서 납품을 수주하고 완성품 한 개를 전달하면 32골드와 생활 인장 한 개를 받는다. 서울 자정에 초기화된다. 첫 납품 후 수첩 꾸미기에서 길드 인장을 사용할 수 있다.</p></section>
+   <section data-guide-content="life" hidden><h3>V. 수련과 생활</h3><h4>수련</h4><p>수련은 현실의 집중 시간을 기록하는 기능이다.</p><p>상단의 수련 메뉴에서 1분부터 120분까지 시간을 설정할 수 있으며, 기본 수련 시간은 25분이다.</p><p>수련은 여행 중에도 진행할 수 있다. 완료된 수련 시간은 계정에 누적되며, 도중에 중단된 수련은 완료 기록에 포함되지 않는다.</p><h4>채집</h4><p>각 지역에는 고유한 채집물이 존재한다. 채집물에 접근하여 상호작용하면 재료를 획득할 수 있다.</p><p>채집 가능한 재료는 지역의 기후와 생태에 따라 달라진다. 획득한 재료는 재료 주머니에서 확인할 수 있다.</p><p>채집터는 45초, 광장과 정류장은 5분 뒤 재생된다.</p><h4>낚시</h4><p>광장, 정류장, 채집터에서 낚시터를 선택한다. 찌가 잠길 때 낚기 버튼을 누른다. 자동 투척을 켜면 약 3초 뒤 찌를 다시 던진다. 수첩의 낚시 도감에는 최고 기록이 남는다. 생선은 시장에 팔거나 선술집에서 요리 또는 납품할 수 있다.</p><h4>생활과 납품</h4><p>선술집에서 요리하고 시장에서 연금술과 제련을 이용한다. 지역 작업장에서는 특산품을 가공할 수 있다. 주머니에서 음식을 사용하면 채집량이 두 배가 되고 가공품은 전투 도구로 바꿀 수 있다.</p><p>현지 정류장이나 작업장에서 납품을 수주하고 완성품 한 개를 전달하면 32골드와 생활 인장 한 개를 받는다. 서울 자정에 초기화된다. 첫 납품 후 수첩 꾸미기에서 길드 인장을 사용할 수 있다.</p></section>
    <section data-guide-content="combat" hidden><h3>VI. 원정과 전투</h3><h4>원정</h4><p>모험가는 황혼의 성문을 통해 원정에 참여할 수 있다.</p><p>원정지마다 서로 다른 지형과 적, 공략 조건이 존재한다.</p><h4>전투 직업</h4><p><strong>기사 KNIGHT</strong></p><p>아군을 보호하고 적의 공격을 받아낸다. 전투의 전선을 유지하는 역할을 수행한다.</p><p><strong>검사 SWORDSMAN</strong></p><p>근접 공격을 통해 적에게 피해를 입힌다.</p><p><strong>궁수 ARCHER</strong></p><p>원거리에서 적을 공격하며 지속적인 피해를 가한다.</p><p><strong>사제 PRIEST</strong></p><p>아군의 생명력을 회복하고 전투를 보조한다.</p><h4>행동 판정</h4><p>공격, 방어, 회피 및 기술은 D100으로 성공 여부를 판정한다. 기본 성공률은 30 + 관련 능력치 × 7이며 최대 95%이다. 성공 시 기술 또는 무기의 효과 다이스를 굴린다. 방어력은 피해를 감소시키고 보호막은 남은 피해를 흡수한다. 회피에 성공하면 해당 라운드의 적 공격을 피한다. 공격 시 일부 낮은 판정값은 치명타로 처리된다.</p><p>기초 자질은 총 13점으로 한 차례 확정할 수 있다. 성장으로 획득한 능력치는 별도로 유지된다.</p><h4>성장</h4><p>캐릭터 메뉴에서 능력치와 상태를 확인할 수 있다. 획득한 포인트를 사용하여 능력과 기술을 성장시킨다.</p><p>원정 및 공략에 관한 기록은 랭킹에서 확인할 수 있다.</p><h4>주요 원정지</h4><p><strong>망자의 대성당</strong></p><p>베스페르에 남겨진 오래된 종교 시설. 현재 내부에는 다수의 적대적 존재가 출몰하고 있으며, 봉인된 제단의 수문장에 대한 토벌 의뢰가 발행되어 있다.</p><p><strong>은빛 수로</strong></p><p>옛 왕국의 지하에 조성된 수로. 일부 구간이 폐쇄되어 있으며, 잠긴 수문과 그 너머의 달빛 샘에 대한 조사가 진행되고 있다.</p></section>
-   <section data-guide-content="status" hidden><h3>개발 현황</h3><p>현재 일부 기능은 개발 및 시험 단계에 있다.</p><p>낚시, 대륙 간 항해, 협동 전투 및 레이드는 추후 개방할 예정이다. 현재 전투는 단독 다이스 라운드 전투로 제공된다. 협동 원정은 아직 개방되지 않았다. 의뢰와 전투 성장 기록은 계정에 저장되며, 일반 채집 주머니는 접속 기기에 저장된다.</p></section>
+   <section data-guide-content="status" hidden><h3>개발 현황</h3><p>현재 일부 기능은 개발 및 시험 단계에 있다.</p><p>대륙 간 항해, 협동 전투 및 레이드는 추후 개방할 예정이다. 현재 전투는 단독 다이스 라운드 전투로 제공된다. 협동 원정은 아직 개방되지 않았다. 의뢰와 전투 성장 기록은 계정에 저장되며, 일반 채집 주머니는 접속 기기에 저장된다.</p></section>
   </div>
  </div>
 </dialog>
@@ -2345,9 +2669,9 @@ function fieldBoard(s){
  el(host,'p','보유 '+fieldKit.gold+' 골드 · 단독 원정 보급');const active=s.battle?.phase==='active';
  async function change(a,i){if(await fieldRequest(a,i)){render()}else if(d.open)render()}
  for(let slot=0;slot<2;slot++){const f=el(host,'fieldset');el(f,'legend',(slot?'휴대구':'호신구')+' · '+fieldGear[fieldKit.worn[slot]]);
-  for(let i=slot*3;i<slot*3+3;i++){const row=el(f,'div',undefined,'beta-row');el(row,'span',fieldGear[i]+' · '+toolsList[i%3]+(slot?' 보급 +1':' 첫 판정 성공 시 보존'));const owned=fieldKit.owned.includes(i),worn=fieldKit.worn[slot]===i;btn(row,worn?'장착 중':owned?'장착':'36 골드',()=>change(owned?'wear':'buy',i),worn||active||kitBusy||(!owned&&fieldKit.gold<36))}}
+  for(let i=slot*3;i<slot*3+3;i++){const row=el(f,'div',undefined,'beta-row');window.itemBadge(row,i,fieldGear[i],toolsList[i%3]+(slot?' 보급 +1':' 첫 판정 성공 시 보존'),fieldKit.owned.includes(i)?1:0,slot?'bag':'charm');el(row,'span',fieldGear[i]+' · '+toolsList[i%3]+(slot?' 보급 +1':' 첫 판정 성공 시 보존'));const owned=fieldKit.owned.includes(i),worn=fieldKit.worn[slot]===i;btn(row,worn?'장착 중':owned?'장착':'36 골드',()=>change(owned?'wear':'buy',i),worn||active||kitBusy||(!owned&&fieldKit.gold<36))}}
  el(host,'h3','전투 소모품');el(host,'p','도구를 고른 뒤 해당 행동을 사용하면 첫 판정 실패 시 한 번 다시 굴립니다. 한 턴을 사용합니다.');
- toolsList.forEach((name,i)=>{const row=el(host,'div',undefined,'beta-row');el(row,'span',name+' × '+fieldKit.stock[i]+' · '+movesFor[i]);btn(row,'+'+Math.min(20-fieldKit.stock[i],fieldKit.worn[1]===i+3?3:2)+'개 · 12 골드',()=>change('stock',i),active||kitBusy||fieldKit.gold<12||fieldKit.stock[i]>=20)})
+ toolsList.forEach((name,i)=>{const row=el(host,'div',undefined,'beta-row');window.itemBadge(row,5+i,name,movesFor[i]+' 실패 시 한 번 재판정',fieldKit.stock[i],i?'vial':'ore');el(row,'span',name+' × '+fieldKit.stock[i]+' · '+movesFor[i]);btn(row,'+'+Math.min(20-fieldKit.stock[i],fieldKit.worn[1]===i+3?3:2)+'개 · 12 골드',()=>change('stock',i),active||kitBusy||fieldKit.gold<12||fieldKit.stock[i]>=20)})
 }
 function battleKit(p){
  if(!kitReady&&window.guildStep===10&&!error&&!loading&&!kitBusy){el(p,'span','호신패 확인 중…');fieldRequest().then(()=>{if(combatMode==='solo'&&window.guildStep===10)renderSoloCombat()});return}
@@ -2662,7 +2986,7 @@ if(page==='npc'){const at=currentPlace(),city=context.city||'아우렐리아',i=
     el(d,'h3','오스카의 좌판');visit('재료 구매 · 판매','market','buy');visit('연금대 · 제련 화로','market','craft')
     btn(d,'전투 장비 · 소모품',()=>open('equipment',context))
   }
-  if(at==='선술집'){el(d,'h3','종달새 선술집');visit('식사 주문','pub','food');visit('주방에서 요리','pub','craft');visit('오늘의 납품','pub','daily')}
+  if(at==='선술집'){el(d,'h3','종달새 선술집');visit('식사 주문','pub','food');visit('주방에서 요리','pub','craft');visit('오늘의 생선 의뢰','pub','fish');visit('오늘의 납품','pub','daily')}
   if(at==='중앙 광장'||at==='마차 정류장')visit('오늘의 납품',at==='중앙 광장'?'plaza':'station','daily')
  }
  if(can){el(d,'h3',Q[q][1]);el(d,'p',Q[q][3]);if(s.seen){el(d,'small',Q[q][4]);if(q===3)el(d,'p','태양꽃 '+s.flowers+'/3');if(q===7)btn(d,'연습 전투',()=>doAction('start',0,'battle'));else if(q===2)btn(d,'전투 장비 확인',()=>{page='equipment';render()});else if(q===10)btn(d,'물방울 조사',async()=>{el(d,'p','물방울이 떨어진다. 테오: ……떨어졌군.');await invoke('quest',q);if(!error){btn(d,'기록 확인',()=>{page='journal';render()})}else render()});else btn(d,q===3?'꽃 전달':'대화 마치기',()=>doAction('quest',q,'journal'),q===3&&s.flowers<3)}else btn(d,'의뢰 기록',()=>doAction('discover'))}
@@ -2674,7 +2998,7 @@ if(page==='status'||page==='skills'||page==='equipment'){el(d,'p',`${roles[r]} �
 if(page==='status'){el(d,'p',`HP ${k.hp}　MP ${k.mp}　방어 ${k.def}　치명타 ${k.crit}%`);el(d,'p','기본 공격 · '+formula(actionRule(s,r,0))+' · 성공률 '+actionRule(s,r,0).chance+'%');el(d,'h3','잔여 능력치 '+s.ap);statNames.forEach((v,i)=>{let row=el(d,'div',undefined,'beta-row');el(row,'span',v+' '+k.stats[i]+' (기초 '+(s.aptitude||aptitudes[r])[i]+' + 성장 '+s.stats[i]+') · '+Math.min(95,30+7*k.stats[i])+'%');btn(row,'+1',()=>doAction('stat',i),!s.ap||s.battle?.phase==='active')});if(!s.aptitude_locked)btn(d,'기초 자질 배분 (1회)',()=>{aptDraft=(s.aptitude||aptitudes[r]).slice();page='aptitude';render()},s.battle?.phase==='active');return}
 if(page==='aptitude'){if(s.aptitude_locked){el(d,'p','기초 자질이 확정되었다.');return}if(!aptDraft)aptDraft=(s.aptitude||aptitudes[r]).slice();let left=13-aptDraft.reduce((a,b)=>a+b,0);el(d,'p','기초 자질 합계 13. 각 자질은 1~10. 기존 성장 수치는 보존된다. 확정 후 변경할 수 없다.');el(d,'h3','잔여 '+left);statNames.forEach((v,i)=>{const row=el(d,'div',undefined,'beta-row');el(row,'span',v+' '+aptDraft[i]);btn(row,'−',()=>{aptDraft[i]--;render()},aptDraft[i]<=1);btn(row,'+',()=>{aptDraft[i]++;render()},left<=0||aptDraft[i]>=10)});btn(d,'배분 확정',async()=>{if(!confirm('기초 자질을 확정한다. 변경할 수 없다.'))return;await doAction('aptitude',aptDraft.reduce((a,b,i)=>a+b*16**i,0),'status')},left!==0||s.battle?.phase==='active');btn(d,'돌아가기',()=>{page='status';render()});return}
 if(page==='skills'){el(d,'h3','잔여 기술 포인트 '+s.sp);kit[r].slice(1).forEach((v,i)=>{let row=el(d,'div',undefined,'beta-row');el(row,'span',v+' · Lv.'+(1+s.skills[i])+' · MP '+costOf(i+1)+' · '+labelEffect[actionRule(s,r,i+1).type]+' '+formula(actionRule(s,r,i+1))+' · '+actionRule(s,r,i+1).chance+'%');btn(row,'강화',()=>doAction('skill',i),!s.sp||s.skills[i]>=5||s.battle?.phase==='active')});return}
-if(page==='equipment'){fieldBoard(s);if(q===2&&s.seen)btn(d,'보급 확인 완료',()=>doAction('quest',2,'journal'));gear.forEach((v,i)=>{let row=el(d,'div',undefined,'beta-row');el(row,'span',(s.equipped.includes(i)?'◆ ':'')+v[1]+(v[0]==='weapon'?` · 기본 2D${6+v[2]} · 공격 기술 +${v[2]}`:` · 방어 +${v[3]} HP +${v[4]}`));if(s.owned.includes(i))btn(row,'장착',()=>doAction('equip',i),s.equipped.includes(i)||s.battle?.phase==='active');else if(context?.place==='시장')btn(row,v[5]+' 인장',()=>doAction('buy',i),s.marks<v[5]||s.battle?.phase==='active')});if(context?.place!=='시장')el(d,'small','새 전투 장비는 시장의 상인에게서 구한다.');else if(context.original)btn(d,'의상 상점',()=>{const f=context.original;d.close();f()});return}
+if(page==='equipment'){fieldBoard(s);if(q===2&&s.seen)btn(d,'보급 확인 완료',()=>doAction('quest',2,'journal'));gear.forEach((v,i)=>{let row=el(d,'div',undefined,'beta-row');window.itemBadge(row,i,v[1],v[0]==='weapon'?'공격 기술 +'+v[2]:'방어 +'+v[3]+' · HP +'+v[4],s.owned.includes(i)?1:0,v[0]==='weapon'?'sword':'coat');el(row,'span',(s.equipped.includes(i)?'◆ ':'')+v[1]+(v[0]==='weapon'?` · 기본 2D${6+v[2]} · 공격 기술 +${v[2]}`:` · 방어 +${v[3]} HP +${v[4]}`));if(s.owned.includes(i))btn(row,'장착',()=>doAction('equip',i),s.equipped.includes(i)||s.battle?.phase==='active');else if(context?.place==='시장')btn(row,v[5]+' 인장',()=>doAction('buy',i),s.marks<v[5]||s.battle?.phase==='active')});if(context?.place!=='시장')el(d,'small','새 전투 장비는 시장의 상인에게서 구한다.');else if(context.original)btn(d,'의상 상점',()=>{const f=context.original;d.close();f()});return}
 if(page==='battle'){const b=s.battle;if(!b){el(d,'p','진행 중인 전투가 없다.');return}el(d,'h3',['연습용 갑주','봉인된 제단의 수문장','은빛 수로의 수문지기'][b.kind]);let art=el(d,'img');art.src=bossScenes[b.kind]||VesperArt.depths[1];art.className='beta-battle-art';function bar(t,v,m,cls){el(d,'p',t+' '+v+'/'+m);const e=el(d,'div',undefined,'beta-meter '+cls);const f=el(e,'i');f.style.width=Math.max(0,Math.min(100,v/m*100))+'%'}bar('적 HP',b.enemy,b.enemyMax,'enemy-meter');bar(roles[r]+' HP',b.hp,k.hp,'hp-meter');bar('MP',b.mp,k.mp,'mp-meter');el(d,'p',`ROUND ${b.turn} · 보호막 ${b.shield}${b.focus?' · 집중 +'+b.focus:''} · ${b.turn%3===0?'다음 행동: 강공격':'다음 행동: 일반 공격'}`);el(d,'p',`유효 피해 ${b.damage} · 회복 ${b.heal} · 흡수 ${b.guarded} · 회피 ${b.evaded||0}회 · 판정 ${b.successes||0}/${b.attempts||0}`);if(b.phase==='active'){const a=el(d,'div',undefined,'beta-tabs');for(let i=0;i<6;i++){const rule=actionRule(s,r,i),cd=i>0&&i<4?b.cd[i-1]:0;const button=btn(a,actionName(r,i),()=>doAction('dice_fight',b.turn*10+i),loading||b.mp<costOf(i)||cd>0);button.classList.add('dice-action');el(button,'small',`${rule.chance}% · ${rule.count?formula(rule):'D100'}${rule.extra?' · 보호막':''}${costOf(i)?' · MP '+costOf(i):''}${cd?' · '+cd+'턴':''}`)}btn(d,'후퇴',()=>doAction('retreat'));}else{el(d,'h3',({win:'승리',loss:'전투 불능',retreat:'후퇴'})[b.phase]);btn(d,'의뢰록으로',()=>{page='journal';render()})}const logs=el(d,'div',undefined,'beta-logs');b.log.slice(-60).forEach(l=>el(logs,'p',l));logs.scrollTop=logs.scrollHeight;return}}
 window.vesperBetaInteract=(at,city,original,facility)=>{if(at==='황혼의 성문'){open('training',{place:at,city,original,facility});return true}if(!state){open('npc',{place:at,city,original,facility});return true}if(at==='시장'&&!window.lifeRPC&&state.q!==4){open('equipment',{place:at,city,original,facility});return true}open('npc',{place:at,city,original,facility});return true};
 
@@ -2961,4 +3285,70 @@ body #onlinePanel .coverFace img{image-rendering:auto;aspect-ratio:1;object-fit:
 body #onlinePanel[data-page=profile] .inscribed p{font-size:15px;color:#35253b}
 body #onlinePanel .inscribed:after{display:block;content:"─ ✦ ─";font-size:11px;color:var(--leather);text-align:center;padding-bottom:4px;border-left:5px solid var(--leather)}
 @media(max-width:465px){body #onlinePanel .coverFace :is(img,canvas){width:46px}body #onlinePanel[data-page=profile] .bookBand small{font-size:10px}body #onlinePanel .bookBand span{min-width:31px;font-size:25px}body #onlinePanel .bookBand{gap:6px;padding:10px 8px}}
+</style><style>body dialog.pond{box-sizing:border-box;padding:12px;width:min(688px,96vw);max-height:93dvh;overflow:auto;background:linear-gradient(140deg,#322046,#141831);color:#ffebbb;border:6px double #daa96e;box-shadow:0 0 0 3px #241726,0 16px 48px #09031788}
+.pond::backdrop{background:#120a22aa}
+.pondHead,.pondBar,.pondList{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pondHead{padding-bottom:9px;font:700 18px serif}
+body .pond button{background:#302042;color:#ffeaba;border:3px double #d4ab70;padding:7px 13px;cursor:pointer}
+body .pond>canvas{display:block;width:100%;height:auto;border:1px solid #b78d60;image-rendering:pixelated;cursor:default}
+.pondText{padding:11px 4px;text-align:center;color:#fff1ba;min-height:22px;font-size:15px}
+body .pondBar button{margin:0;width:100%;min-height:45px;background:linear-gradient(#ffebae,#dca261);color:#372039;border-color:#68402c;font-weight:bold;touch-action:manipulation}
+body .pondBar button.strike{background:#a43040;color:#fff9c2;border-color:#ffdd89;box-shadow:0 0 16px #ed705984}
+.pondList{padding:15px 4px 9px;justify-content:space-around}
+.pondList>div{display:flex;align-items:center;gap:10px;font-size:14px}
+body dialog.pond>small{display:block;color:#ded2ec;text-align:center;word-break:keep-all;font-size:13px;line-height:1.6}
+body dialog:is(#lifeDesk,#onlinePanel,#betaRpg,.pond) button.itemBadge{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;flex:0 0 38px;width:38px;height:38px;min-height:38px;margin:4px 6px 3px 0;padding:0;background:#221b39;border:3px double #daa968;overflow:visible;cursor:help;color:#fff}
+body dialog:is(#lifeDesk,#onlinePanel,#betaRpg,.pond) button.itemBadge canvas{height:32px;width:32px;display:block;border:0;margin:0;background:none;image-rendering:pixelated}
+body dialog button.itemBadge sup{position:absolute;top:-9px;right:-9px;z-index:1;display:block;min-width:12px;padding:0 2px;background:#312445;color:#fff3c6;border:1px solid #e4bd78;text-align:center;font:700 11px/15px monospace;text-shadow:none}
+body .itemTip{position:fixed;inset:auto;margin:0;pointer-events:none;max-width:min(255px,83vw);padding:9px 13px;background:#161329ef;border:3px double #dbb67c;color:#eee9fb;box-shadow:0 4px 14px #130c2477;white-space:pre-line;font:13px/1.55 sans-serif;z-index:99999}
+body .itemTip b{display:block;margin-bottom:3px;color:#ffdb8a}
+body #onlinePanel .fishBook>strong{display:block;padding:9px 0;margin-top:7px;border-top:1px solid #aa885e}
+.fishBook section{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.fishBook section div{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 1px;border:1px solid #b88c56;background:#94714212;font-size:13px}
+.fishBook .unseen canvas{filter:brightness(.32) grayscale(1)}
+body #betaRpg .beta-row:has(.itemBadge){display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+body #betaRpg .beta-row:has(.itemBadge)>span{flex:1 1 100px}
+@media(max-width:520px){.pondList>div{flex-direction:column;gap:3px;font-size:12px}.pondHead{font-size:15px}.pondText{font-size:13px}.fishBook section div{font-size:12px}body #lifeDesk .lifeRow{gap:9px}}
+body dialog.pond[open]{display:grid;width:min(1030px,97vw);grid-template-columns:minmax(0,1fr) minmax(312px,33%);grid-template-rows:auto auto;gap:10px;margin:auto;overscroll-behavior:contain}
+body dialog.pond[open]:has(.pondTalk[hidden]){width:min(680px,96vw);grid-template-columns:100%}
+.pond .pondHead{grid-column:1/-1;padding-bottom:2px;justify-content:flex-end}
+.pond .pondHead b{margin-right:auto}
+.pond .fishView{min-width:0}
+body .pond .fishView>canvas{width:100%;height:auto;display:block;cursor:default;image-rendering:pixelated}
+body.day dialog.pond .fishView>small{display:block!important;color:#e3d7fd!important;text-align:center;line-height:1.5;font-size:13px;word-break:keep-all}
+.pond .pondBar label{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:13px;color:#fff0c9}
+.pond .pondBar label input{width:17px;height:17px;margin:0;accent-color:#dc9a4d}
+body.day dialog.pond .pondBar button:not(.strike){background:linear-gradient(#ffeab0,#d4a05e)!important;color:#311b28!important}
+body.day dialog.pond .pondBar button.strike{background:#c02a46!important;color:#fff!important}
+body .pondTalk{display:flex;flex-direction:column;overflow:hidden;min-height:0;max-height:100%;height:100%;box-sizing:border-box;color:#44261c;background:#fff0c6;border:4px double #bc8740}
+body .pondTalk[hidden],body .pondTalk [hidden]{display:none!important}
+body .pondTalk :is(#hallFeed,#log):not([hidden]){display:block!important;min-height:0;flex:1 1 0;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain;background:#fff3d3;color:#432617;font:14px/1.5 sans-serif;padding:7px}
+body .pondTalk .entry{color:#462937;padding:6px 4px;border-bottom:1px dotted #c19c74}
+body .pondTalk #hallTabs{display:flex;gap:2px;flex-wrap:wrap;padding:4px;background:#f0ce94}
+body .pondTalk #hallTabs button,body .pondTalk #hallTools button,body .pondTalk #chat button{display:block;color:#503021;background:#ffeabe;min-height:30px;border:1px solid #af7f4c;padding:3px 5px;font-size:12px;margin:0}
+body .pondTalk #hallTabs button[aria-pressed=true],body .pondTalk #chat button{background:#245458;color:#fff3c4}
+body .pondTalk #hallNote{color:#66371e}
+body dialog.pond .pondTalk #chat:not([hidden]){display:grid!important;grid-template-columns:auto minmax(0,1fr) auto;gap:4px;padding:6px;background:#f4d697}
+body dialog.pond .pondTalk #chat #who{display:none!important}
+body dialog.pond .pondTalk #chat :is(input,select,button){width:100%;min-width:0;grid-area:auto;margin:0;min-height:38px;box-sizing:border-box;padding:4px}
+body dialog.pond .pondTalk #chat #kind{width:60px}
+body .pondTalk #hallFeed:empty:after{color:#714938}
+@media(max-width:790px){
+ body dialog.pond[open]{position:fixed;inset:auto;left:50%;transform:translate(-50%,-50%);width:min(570px,98vw);grid-template-columns:100%;grid-template-rows:auto auto minmax(0,1fr);max-height:calc(var(--fvh,100dvh) - 10px);height:calc(var(--fvh,100dvh) - 10px);padding:7px;gap:5px}
+ body dialog.pond[open]:has(.pondTalk[hidden]){height:auto;grid-template-rows:auto auto;overflow:auto}
+ .pond .fishView>canvas{max-height:32dvh;object-fit:contain;background:#16142b}
+ .pond .pondHead b{font-size:13px}
+ body .pond .pondHead button{font-size:12px;padding:4px 7px}
+ .pond .pondList{display:none}
+ .pond .pondText{padding:5px 0;min-height:17px}
+ body .pondTalk #chat #msg{font-size:16px}
+ body.day dialog.pond .fishView>small{font-size:11px;margin-top:4px}
+ .pond.typing .fishView>canvas{max-height:calc(var(--fvh) * .27);object-fit:cover;object-position:50% 67%}
+ body.day dialog.pond.typing .fishView>small{display:none!important}
+ .pond.typing .pondBar button{min-height:34px;padding:4px}
+ .pond.typing .pondHead{padding:0}
+ .pond.typing .pondHead button{padding:2px 4px}
+ .pond.typing .pondText{padding:1px}
+ .pond.typing #hallTabs button{min-height:24px}
+}
 </style>
